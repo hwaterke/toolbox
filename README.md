@@ -5,10 +5,11 @@ share.
 
 ## Packages
 
-Four CLIs, under `packages/`:
+Five CLIs, under `packages/`:
 
 | Package                                   | What it does                                                                                                                                                                                                       |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`epc-qr`](packages/epc-qr)               | Draws an EPC QR code for a SEPA transfer, to scan with a bank app, after checking the IBAN and the Belgian structured message. Saves payees with their defaults. One command, no subcommands.                      |
 | [`exif-datify`](packages/exif-datify)     | Renames media files from their Exif metadata, and repairs dates that cameras got wrong. Commands: `rename`, `set-date`, `dji-shift`, `gopro`, `nikon`, `rotate`, `strip`, `group-by-model`, `find-low-resolution`. |
 | [`fs-indexer`](packages/fs-indexer)       | Indexes a filesystem into a SQLite database — sizes, hashes, Exif — so duplicates can be found without re-reading the files. Commands: `crawl`, `hash`, `exif`, `sync`, `verify`, `info`, `lookup`.                |
 | [`photo-archive`](packages/photo-archive) | Files already-renamed media into the photo archive, and checks the archive against its layout rules. Commands: `ingest`, `lint`, `undo`.                                                                           |
@@ -64,14 +65,15 @@ Symlink each CLI's entry point into a directory already on your PATH. The
 symlink is the whole distribution mechanism — nothing is published.
 
 ```sh
+ln -s "$PWD/packages/epc-qr/bin/run.ts"        ~/.local/bin/epc-qr
 ln -s "$PWD/packages/exif-datify/bin/run.ts"   ~/.local/bin/exif-datify
 ln -s "$PWD/packages/fs-indexer/bin/run.ts"    ~/.local/bin/fs-indexer
 ln -s "$PWD/packages/photo-archive/bin/run.ts" ~/.local/bin/photo-archive
 ln -s "$PWD/packages/tasks/bin/run.ts"         ~/.local/bin/tasks
 ```
 
-oclif resolves its commands through the symlink, and `tasks` parses its own
-arguments, so every CLI works from any directory.
+oclif resolves its commands through the symlink, and `epc-qr` and `tasks` parse
+their own arguments, so every CLI works from any directory.
 
 ## Development
 
