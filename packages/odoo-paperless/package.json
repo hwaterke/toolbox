@@ -1,0 +1,18 @@
+{
+  "name": "odoo-paperless",
+  "description": "CLI that archives Odoo invoices and bills in Paperless-ngx, with a PDF made from every Peppol e-invoice",
+  "version": "0.0.1",
+  "author": "Harold Waterkeyn",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "odoo-paperless": "./bin/run.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

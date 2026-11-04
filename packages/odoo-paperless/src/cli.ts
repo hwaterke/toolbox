@@ -1,0 +1,53 @@
+import {COMMAND_HELP, OVERVIEW} from './help.ts'
+
+export const USAGE =
+  'usage: odoo-paperless sync|render [args], or odoo-paperless --help'
+
+/** Runs one invocation and returns its exit code. */
+export async function main(argv: readonly string[]): Promise<number> {
+  const [command, ...args] = argv
+  const help = helpFor(command, args)
+  if (help !== undefined) {
+    process.stdout.write(`${help}\n`)
+    return 0
+  }
+  try {
+    switch (command) {
+      case 'sync':
+      case 'render':
+        throw new Error(`odoo-paperless ${command} is not written yet`)
+      default:
+        process.stderr.write(`${USAGE}\n`)
+        return 1
+    }
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n`)
+    return 1
+  }
+}
+
+/**
+ * The help text that `odoo-paperless --help`, `odoo-paperless help [command]`
+ * or `odoo-paperless <command> --help` asks for, or undefined when none is
+ * asked for.
+ */
+function helpFor(
+  command: string | undefined,
+  args: readonly string[]
+): string | undefined {
+  if (command === '--help' || command === '-h' || command === 'help') {
+    const [topic] = args
+    return topic !== undefined && Object.hasOwn(COMMAND_HELP, topic)
+      ? COMMAND_HELP[topic]
+      : OVERVIEW
+  }
+  if (command === undefined || !Object.hasOwn(COMMAND_HELP, command)) {
+    return undefined
+  }
+  // Arguments after `--` are words, not flags.
+  const end = args.indexOf('--')
+  const flags = end === -1 ? args : args.slice(0, end)
+  return flags.includes('--help') || flags.includes('-h')
+    ? COMMAND_HELP[command]
+    : undefined
+}
