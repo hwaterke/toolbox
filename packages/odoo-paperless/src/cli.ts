@@ -1,4 +1,5 @@
 import {parseArgs} from 'node:util'
+import {defaultConfigFile, loadConfig} from './config.ts'
 import {COMMAND_HELP, OVERVIEW} from './help.ts'
 import {render} from './render.ts'
 
@@ -34,8 +35,18 @@ export async function main(argv: readonly string[]): Promise<number> {
         process.stdout.write(`${output}\n`)
         return 0
       }
-      case 'sync':
-        throw new Error(`odoo-paperless ${command} is not written yet`)
+      case 'sync': {
+        const {values} = parseArgs({
+          args,
+          options: {
+            since: {type: 'string'},
+            'dry-run': {type: 'boolean'},
+            config: {type: 'string'},
+          },
+        })
+        await loadConfig(values.config ?? defaultConfigFile())
+        throw new Error('odoo-paperless sync is not written yet')
+      }
       default:
         process.stderr.write(`${USAGE}\n`)
         return 1

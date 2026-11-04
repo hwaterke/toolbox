@@ -141,7 +141,7 @@ test.each(FIXTURES)(
     const fonts = new Set(
       [...raw.matchAll(/\/BaseFont\/[A-Z]{6}\+([\w-]+)/g)].map((m) => m[1])
     )
-    expect([...fonts].sort()).toEqual(
+    expect([...fonts]).toEqual(
       expect.arrayContaining([
         'DejaVuSans',
         'DejaVuSans-Bold',

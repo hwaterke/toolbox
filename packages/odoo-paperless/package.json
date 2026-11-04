@@ -16,6 +16,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@xmldom/xmldom": "^0.9.12"
+    "@xmldom/xmldom": "^0.9.12",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
   }
 }

@@ -15,6 +15,7 @@ import {promisify} from 'node:util'
 import {afterEach, beforeEach, expect, test} from 'vitest'
 import {USAGE} from '../src/cli.ts'
 import {COMMAND_HELP, OVERVIEW} from '../src/help.ts'
+import {CONFIG} from './utils/config.ts'
 import {attachments} from './utils/pdf.ts'
 
 const run = promisify(execFile)
@@ -162,5 +163,32 @@ test('render without typst on PATH says how to get it', async () => {
     code: 1,
     stderr:
       'typst is not on PATH; install Typst 0.15 (brew install typst) and run again\n',
+  })
+})
+
+test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', async () => {
+  const env = {...process.env, XDG_CONFIG_HOME: dir}
+  const standard = nodePath.join(dir, 'odoo-paperless', 'config.yaml')
+  await expect(run(BIN, ['sync'], {env})).rejects.toMatchObject({
+    code: 1,
+    stderr: `${standard} does not exist; create it (see the odoo-paperless README), or name another with --config\n`,
+  })
+
+  const named = nodePath.join(dir, 'other.yaml')
+  await writeFile(named, CONFIG.replace('  sales: Example - Sales\n', ''))
+  await expect(
+    run(BIN, ['sync', '--config', named], {env})
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: `${named}: storagePaths.sales: missing\n`,
+  })
+
+  // A good config gets as far as sync itself.
+  await writeFile(named, CONFIG)
+  await expect(
+    run(BIN, ['sync', '--config', named], {env})
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: 'odoo-paperless sync is not written yet\n',
   })
 })
