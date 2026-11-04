@@ -251,7 +251,16 @@ export async function renderEInvoice(
       'xml=/original.xml',
       nodePath.join(dir, 'e-invoice.typ'),
       nodePath.join(dir, 'out.pdf'),
-    ])
+    ]).catch((error: NodeJS.ErrnoException & {stderr?: string}) => {
+      if (error.code === 'ENOENT') {
+        throw new Error(
+          'typst is not on PATH; install Typst 0.15 (brew install typst) and run again'
+        )
+      }
+      throw new Error(
+        `typst could not render the PDF: ${error.stderr?.trim() || error.message}`
+      )
+    })
     return await readFile(nodePath.join(dir, 'out.pdf'))
   } finally {
     await rm(dir, {recursive: true, force: true})

@@ -1,4 +1,6 @@
+import {parseArgs} from 'node:util'
 import {COMMAND_HELP, OVERVIEW} from './help.ts'
+import {render} from './render.ts'
 
 export const USAGE =
   'usage: odoo-paperless sync|render [args], or odoo-paperless --help'
@@ -13,8 +15,26 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   try {
     switch (command) {
+      case 'render': {
+        const {values, positionals} = parseArgs({
+          args,
+          allowPositionals: true,
+          options: {
+            output: {type: 'string', short: 'o'},
+            force: {type: 'boolean'},
+          },
+        })
+        const [input] = positionals
+        if (input === undefined || positionals.length > 1) {
+          throw new Error(
+            'usage: odoo-paperless render <invoice.xml> [-o out.pdf] [--force]'
+          )
+        }
+        const output = await render(input, values.output, values.force === true)
+        process.stdout.write(`${output}\n`)
+        return 0
+      }
       case 'sync':
-      case 'render':
         throw new Error(`odoo-paperless ${command} is not written yet`)
       default:
         process.stderr.write(`${USAGE}\n`)

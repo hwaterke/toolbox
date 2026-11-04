@@ -1,7 +1,6 @@
 import {readFile} from 'node:fs/promises'
 import nodePath from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {inflateSync} from 'node:zlib'
 import {expect, test} from 'vitest'
 import {
   eInvoiceData,
@@ -13,6 +12,7 @@ import {
   renderEInvoice,
 } from '../src/e-invoice.ts'
 import {parseUbl} from '../src/ubl.ts'
+import {attachments} from './utils/pdf.ts'
 
 const DIR = nodePath.join(
   nodePath.dirname(fileURLToPath(import.meta.url)),
@@ -25,40 +25,6 @@ const FIXTURES = [
   'invoice-minimal.xml',
 ]
 const fixture = (name: string) => readFile(nodePath.join(DIR, name))
-
-/**
- * The files attached to a PDF, by name, as Typst writes them: a Filespec with
- * its relationship, pointing to an EmbeddedFile stream, Flate-compressed or
- * not. Enough for Typst's output; not a general PDF reader.
- */
-function attachments(
-  pdf: Buffer
-): Map<string, {relationship?: string; bytes: Buffer}> {
-  const raw = pdf.toString('latin1')
-  const found = new Map<string, {relationship?: string; bytes: Buffer}>()
-  for (const at of raw.matchAll(/\/Type\/Filespec/g)) {
-    const spec = raw.slice(at.index, raw.indexOf('endobj', at.index))
-    const name = /\/F\(([^)]*)\)/.exec(spec)?.[1] ?? ''
-    const id = /\/EF<<\/F (\d+) 0 R/.exec(spec)?.[1]
-    const relationship = /\/AFRelationship\/(\w+)/.exec(spec)?.[1]
-    const object = new RegExp(
-      `(?:^|\\n)${id} 0 obj\\n?<<([^]*?)>>\\n?stream\\r?\\n`
-    ).exec(raw)
-    if (object === null) throw new Error(`no object ${id} for ${name}`)
-    const dictionary = object[1] ?? ''
-    expect(dictionary).toContain('/Type/EmbeddedFile')
-    const length = Number(/\/Length (\d+)/.exec(dictionary)?.[1])
-    const start = object.index + object[0].length
-    const stream = pdf.subarray(start, start + length)
-    found.set(name, {
-      relationship,
-      bytes: dictionary.includes('/Filter/FlateDecode')
-        ? inflateSync(stream)
-        : stream,
-    })
-  }
-  return found
-}
 
 test('amounts, dates, rates and IBANs are written the French way', () => {
   expect(formatMoney('1021.00', 'EUR')).toBe('1021,00 €')
