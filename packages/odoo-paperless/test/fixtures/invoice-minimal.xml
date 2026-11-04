@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic: every name, number and address here is made up. The fewest
+     elements Peppol BIS 3 allows: no due date, no payment means, no PDF. The
+     prefixes are not the usual cbc and cac, and only the namespace URIs say
+     what an element is. -->
+<ubl:Invoice xmlns:ubl="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+  xmlns:a="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+  xmlns:b="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <b:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0</b:CustomizationID>
+  <b:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</b:ProfileID>
+  <b:ID>INV-2026-0004</b:ID>
+  <b:IssueDate>2026-05-04</b:IssueDate>
+  <b:InvoiceTypeCode>380</b:InvoiceTypeCode>
+  <b:DocumentCurrencyCode>EUR</b:DocumentCurrencyCode>
+  <b:BuyerReference>n/a</b:BuyerReference>
+  <a:AccountingSupplierParty>
+    <a:Party>
+      <b:EndpointID schemeID="0208">0000000394</b:EndpointID>
+      <a:PostalAddress>
+        <a:Country>
+          <b:IdentificationCode>BE</b:IdentificationCode>
+        </a:Country>
+      </a:PostalAddress>
+      <a:PartyTaxScheme>
+        <b:CompanyID>BE0000000394</b:CompanyID>
+        <a:TaxScheme>
+          <b:ID>VAT</b:ID>
+        </a:TaxScheme>
+      </a:PartyTaxScheme>
+      <a:PartyLegalEntity>
+        <b:RegistrationName>Petit Prestataire SRL</b:RegistrationName>
+      </a:PartyLegalEntity>
+    </a:Party>
+  </a:AccountingSupplierParty>
+  <a:AccountingCustomerParty>
+    <a:Party>
+      <b:EndpointID schemeID="0208">0000000196</b:EndpointID>
+      <a:PostalAddress>
+        <a:Country>
+          <b:IdentificationCode>BE</b:IdentificationCode>
+        </a:Country>
+      </a:PostalAddress>
+      <a:PartyLegalEntity>
+        <b:RegistrationName>Client Fictif SA</b:RegistrationName>
+      </a:PartyLegalEntity>
+    </a:Party>
+  </a:AccountingCustomerParty>
+  <a:PaymentTerms>
+    <b:Note>Payable à réception</b:Note>
+  </a:PaymentTerms>
+  <a:TaxTotal>
+    <b:TaxAmount currencyID="EUR">8.40</b:TaxAmount>
+    <a:TaxSubtotal>
+      <b:TaxableAmount currencyID="EUR">40.00</b:TaxableAmount>
+      <b:TaxAmount currencyID="EUR">8.40</b:TaxAmount>
+      <a:TaxCategory>
+        <b:ID>S</b:ID>
+        <b:Percent>21</b:Percent>
+        <a:TaxScheme>
+          <b:ID>VAT</b:ID>
+        </a:TaxScheme>
+      </a:TaxCategory>
+    </a:TaxSubtotal>
+  </a:TaxTotal>
+  <a:LegalMonetaryTotal>
+    <b:LineExtensionAmount currencyID="EUR">40.00</b:LineExtensionAmount>
+    <b:TaxExclusiveAmount currencyID="EUR">40.00</b:TaxExclusiveAmount>
+    <b:TaxInclusiveAmount currencyID="EUR">48.40</b:TaxInclusiveAmount>
+    <b:PayableAmount currencyID="EUR">48.40</b:PayableAmount>
+  </a:LegalMonetaryTotal>
+  <a:InvoiceLine>
+    <b:ID>1</b:ID>
+    <b:InvoicedQuantity unitCode="C62">1</b:InvoicedQuantity>
+    <b:LineExtensionAmount currencyID="EUR">40.00</b:LineExtensionAmount>
+    <a:Item>
+      <b:Name>Intervention</b:Name>
+      <a:ClassifiedTaxCategory>
+        <b:ID>S</b:ID>
+        <b:Percent>21</b:Percent>
+        <a:TaxScheme>
+          <b:ID>VAT</b:ID>
+        </a:TaxScheme>
+      </a:ClassifiedTaxCategory>
+    </a:Item>
+    <a:Price>
+      <b:PriceAmount currencyID="EUR">40.00</b:PriceAmount>
+    </a:Price>
+  </a:InvoiceLine>
+</ubl:Invoice>
