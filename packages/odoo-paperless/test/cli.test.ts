@@ -167,7 +167,12 @@ test('render without typst on PATH says how to get it', async () => {
 })
 
 test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', async () => {
-  const env = {...process.env, XDG_CONFIG_HOME: dir}
+  const env = {
+    ...process.env,
+    XDG_CONFIG_HOME: dir,
+    ODOO_API_KEY: '',
+    PAPERLESS_TOKEN: '',
+  }
   const standard = nodePath.join(dir, 'odoo-paperless', 'config.yaml')
   await expect(run(BIN, ['sync'], {env})).rejects.toMatchObject({
     code: 1,
@@ -183,8 +188,18 @@ test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', a
     stderr: `${named}: storagePaths.sales: missing\n`,
   })
 
-  // A good config gets as far as sync itself.
+  // A good config with its .env gets as far as sync itself.
   await writeFile(named, CONFIG)
+  const envFile = nodePath.join(dir, '.env')
+  await expect(
+    run(BIN, ['sync', '--config', named], {env})
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: `ODOO_API_KEY and PAPERLESS_TOKEN are not set; add ODOO_API_KEY=… and PAPERLESS_TOKEN=… to ${envFile}\n`,
+  })
+  await writeFile(envFile, 'ODOO_API_KEY=a\nPAPERLESS_TOKEN=b\n', {
+    mode: 0o600,
+  })
   await expect(
     run(BIN, ['sync', '--config', named], {env})
   ).rejects.toMatchObject({

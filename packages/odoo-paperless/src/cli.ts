@@ -2,6 +2,7 @@ import {parseArgs} from 'node:util'
 import {defaultConfigFile, loadConfig} from './config.ts'
 import {COMMAND_HELP, OVERVIEW} from './help.ts'
 import {render} from './render.ts'
+import {loadSecrets} from './secrets.ts'
 
 export const USAGE =
   'usage: odoo-paperless sync|render [args], or odoo-paperless --help'
@@ -44,7 +45,11 @@ export async function main(argv: readonly string[]): Promise<number> {
             config: {type: 'string'},
           },
         })
-        await loadConfig(values.config ?? defaultConfigFile())
+        const configFile = values.config ?? defaultConfigFile()
+        await loadConfig(configFile)
+        await loadSecrets(configFile, (warning) => {
+          process.stderr.write(`${warning}\n`)
+        })
         throw new Error('odoo-paperless sync is not written yet')
       }
       default:
