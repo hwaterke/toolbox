@@ -1,4 +1,5 @@
 import {DOMParser, type Element, onErrorStopParsing} from '@xmldom/xmldom'
+import {defined} from './defined.ts'
 
 /**
  * A Peppol BIS 3 invoice or credit note, holding what the `E-invoice` template
@@ -343,11 +344,4 @@ class UblNode {
   attr(name: string): string | undefined {
     return this.element.getAttribute(name) ?? undefined
   }
-}
-
-/** The same object, without its undefined fields. */
-function defined<T extends object>(fields: T): T {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => value !== undefined)
-  ) as T
 }
