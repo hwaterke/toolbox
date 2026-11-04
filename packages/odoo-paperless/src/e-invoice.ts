@@ -62,10 +62,10 @@ export interface TotalRow extends Field {
   strong?: boolean
 }
 
-const TEMPLATE = nodePath.join(
-  nodePath.dirname(fileURLToPath(import.meta.url)),
-  'e-invoice.typ'
-)
+const SRC = nodePath.dirname(fileURLToPath(import.meta.url))
+const TEMPLATE = nodePath.join(SRC, 'e-invoice.typ')
+/** DejaVu Sans, which Typst does not have built in. */
+const FONTS = nodePath.join(SRC, '..', 'fonts')
 
 /** UN/ECE Recommendation 20 units, as a French invoice writes them. */
 const UNITS: Record<string, string> = {
@@ -221,8 +221,8 @@ export function eInvoiceData(ubl: Ubl, attachment: string): EInvoiceData {
 
 /**
  * Renders the `E-invoice` PDF: PDF/A-3b, with `xml` attached byte for byte as
- * `attachment`. Only Typst's built-in fonts are used, so the output does not
- * depend on the fonts of the machine.
+ * `attachment`. Only Typst's built-in fonts and the package's own are used, so
+ * the output does not depend on the fonts of the machine.
  */
 export async function renderEInvoice(
   ubl: Ubl,
@@ -243,6 +243,8 @@ export async function renderEInvoice(
       '--root',
       dir,
       '--ignore-system-fonts',
+      '--font-path',
+      FONTS,
       '--pdf-standard',
       'a-3b',
       '--input',

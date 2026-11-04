@@ -136,6 +136,20 @@ test.each(FIXTURES)(
     const raw = pdf.toString('latin1')
     expect(raw).toContain('<pdfaid:part>3</pdfaid:part>')
     expect(raw).toContain('<pdfaid:conformance>B</pdfaid:conformance>')
+    // DejaVu Sans for text, from fonts/; DejaVu Sans Mono for numbers. Nothing
+    // else, so no system font slipped in.
+    const fonts = new Set(
+      [...raw.matchAll(/\/BaseFont\/[A-Z]{6}\+([\w-]+)/g)].map((m) => m[1])
+    )
+    expect([...fonts].sort()).toEqual(
+      expect.arrayContaining([
+        'DejaVuSans',
+        'DejaVuSans-Bold',
+        'DejaVuSansMono',
+      ])
+    )
+    for (const font of fonts)
+      expect(font).toMatch(/^DejaVuSans(Mono)?(-Bold)?$/)
     const attached = attachments(pdf)
     expect([...attached.keys()]).toEqual([name])
     expect(attached.get(name)?.relationship).toBe('Source')

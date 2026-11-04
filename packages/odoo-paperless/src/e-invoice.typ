@@ -6,9 +6,10 @@
 //         written as it is printed;
 //   xml   the original UBL file, attached byte for byte.
 //
-// Only Typst's built-in fonts are used (--ignore-system-fonts): Libertinus
-// Serif for text and DejaVu Sans Mono for numbers, where OCR must not take a
-// 0 for an O.
+// No system font is used (--ignore-system-fonts), so the output is the same on
+// every machine: DejaVu Sans for text, from the package's fonts/ folder since
+// Typst has no sans built in, and Typst's built-in DejaVu Sans Mono for
+// numbers, where OCR must not take a 0 for an O.
 
 #let data = json(sys.inputs.at("data"))
 
@@ -21,7 +22,7 @@
 )
 
 #set document(title: data.title + " " + data.fields.at(0).value)
-#set text(font: "Libertinus Serif", size: 10.5pt, lang: "fr", region: "BE")
+#set text(font: "DejaVu Sans", size: 9.5pt, lang: "fr", region: "BE")
 #set page(
   paper: "a4",
   margin: (x: 2cm, top: 2cm, bottom: 2.8cm),
