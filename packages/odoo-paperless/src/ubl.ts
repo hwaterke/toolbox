@@ -92,28 +92,7 @@ const NS = {
 
 /** Reads a UBL invoice or credit note. Throws when it is not one. */
 export function parseUbl(xml: string): Ubl {
-  let root: Element | null
-  try {
-    root = new DOMParser({onError: onErrorStopParsing}).parseFromString(
-      xml,
-      'text/xml'
-    ).documentElement
-  } catch (error) {
-    throw new Error(`not well-formed XML: ${(error as Error).message}`)
-  }
-  if (root === null) throw new Error('not well-formed XML: no root element')
-  const kind =
-    root.namespaceURI === NS.Invoice && root.localName === 'Invoice'
-      ? 'invoice'
-      : root.namespaceURI === NS.CreditNote && root.localName === 'CreditNote'
-        ? 'credit-note'
-        : undefined
-  if (kind === undefined) {
-    throw new Error(
-      `not a UBL invoice or credit note: the root element is ${root.localName} in ${root.namespaceURI ?? 'no namespace'}`
-    )
-  }
-  const doc = new UblNode(root, kind === 'invoice' ? 'Invoice' : 'CreditNote')
+  const {doc, kind} = readRoot(xml)
   const lineName = kind === 'invoice' ? 'InvoiceLine' : 'CreditNoteLine'
   const quantityName =
     kind === 'invoice' ? 'cbc:InvoicedQuantity' : 'cbc:CreditedQuantity'
@@ -205,6 +184,62 @@ export function parseUbl(xml: string): Ubl {
     }),
     notes: doc.all('cbc:Note').map((note) => note.value()),
   })
+}
+
+/** A PDF attached to a UBL document, decoded. */
+export interface EmbeddedPdf {
+  filename?: string
+  bytes: Buffer
+}
+
+/**
+ * The PDFs attached to a UBL invoice or credit note, in document order, byte
+ * for byte. Throws when one is not valid base64 or not a PDF.
+ */
+export function embeddedPdfs(xml: string): EmbeddedPdf[] {
+  const {doc} = readRoot(xml)
+  return doc.all('cac:AdditionalDocumentReference').flatMap((ref) => {
+    const node = ref.get('cac:Attachment', 'cbc:EmbeddedDocumentBinaryObject')
+    if (node?.attr('mimeCode')?.toLowerCase() !== 'application/pdf') return []
+    const filename = node.attr('filename')
+    const name = filename ?? node.path
+    // Base64 in UBL is often wrapped. Buffer.from skips any character it
+    // does not know, so check first rather than decode garbage.
+    const base64 = node.value().replace(/\s+/g, '')
+    if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+      throw new Error(`embedded ${name} is not valid base64`)
+    }
+    const bytes = Buffer.from(base64, 'base64')
+    if (!bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+      throw new Error(
+        `embedded ${name} is marked application/pdf but is not a PDF`
+      )
+    }
+    return [filename === undefined ? {bytes} : {filename, bytes}]
+  })
+}
+
+/** The root of a UBL invoice or credit note, and which of the two it is. */
+function readRoot(xml: string): {doc: UblNode; kind: Ubl['kind']} {
+  let root: Element | null
+  try {
+    root = new DOMParser({onError: onErrorStopParsing}).parseFromString(
+      xml,
+      'text/xml'
+    ).documentElement
+  } catch (error) {
+    throw new Error(`not well-formed XML: ${(error as Error).message}`)
+  }
+  if (root === null) throw new Error('not well-formed XML: no root element')
+  if (root.namespaceURI === NS.Invoice && root.localName === 'Invoice') {
+    return {doc: new UblNode(root, 'Invoice'), kind: 'invoice'}
+  }
+  if (root.namespaceURI === NS.CreditNote && root.localName === 'CreditNote') {
+    return {doc: new UblNode(root, 'CreditNote'), kind: 'credit-note'}
+  }
+  throw new Error(
+    `not a UBL invoice or credit note: the root element is ${root.localName} in ${root.namespaceURI ?? 'no namespace'}`
+  )
 }
 
 function party(node: UblNode): Party {

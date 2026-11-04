@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises'
 import nodePath from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {expect, test} from 'vitest'
-import {parseUbl, type Party, type Ubl} from '../src/ubl.ts'
+import {embeddedPdfs, parseUbl, type Party, type Ubl} from '../src/ubl.ts'
 
 const DIR = nodePath.join(
   nodePath.dirname(fileURLToPath(import.meta.url)),
@@ -270,5 +270,71 @@ test('a missing required element is named by its path', async () => {
     minimalWith('<b:RegistrationName>Client Fictif SA</b:RegistrationName>', '')
   ).rejects.toThrow(
     'Invoice/cac:AccountingCustomerParty/cac:Party has neither cac:PartyName nor cac:PartyLegalEntity/cbc:RegistrationName'
+  )
+})
+
+/** An attachment, as the minimal invoice would carry it. */
+const attachment = (mimeCode: string, base64: string, filename = 'a.pdf') =>
+  `<a:AdditionalDocumentReference>
+     <b:ID>1</b:ID>
+     <a:Attachment>
+       <b:EmbeddedDocumentBinaryObject mimeCode="${mimeCode}" filename="${filename}">${base64}</b:EmbeddedDocumentBinaryObject>
+     </a:Attachment>
+   </a:AdditionalDocumentReference>`
+const SUPPLIER_TAG = '<a:AccountingSupplierParty>'
+const base64 = (text: string) => Buffer.from(text).toString('base64')
+
+async function minimalXmlWith(...attachments: string[]): Promise<string> {
+  const xml = await fixture('invoice-minimal.xml')
+  expect(xml).toContain(SUPPLIER_TAG)
+  return xml.replace(SUPPLIER_TAG, `${attachments.join('')}${SUPPLIER_TAG}`)
+}
+
+test('the embedded PDF comes out byte for byte, through wrapped base64', async () => {
+  const pdfs = embeddedPdfs(await fixture('invoice-embedded-pdf.xml'))
+  const expected = await readFile(
+    nodePath.join(DIR, 'invoice-embedded-pdf.pdf')
+  )
+  expect(pdfs).toHaveLength(1)
+  expect(pdfs[0]?.filename).toBe('INV-2026-0003.pdf')
+  expect(pdfs[0]?.bytes.equals(expected)).toBe(true)
+})
+
+test('the other fixtures embed no PDF', async () => {
+  for (const name of [
+    'invoice-two-rates.xml',
+    'credit-note.xml',
+    'invoice-minimal.xml',
+  ]) {
+    expect(embeddedPdfs(await fixture(name)), name).toEqual([])
+  }
+})
+
+test('every PDF comes out in order, and other attachments are left', async () => {
+  const xml = await minimalXmlWith(
+    attachment('application/pdf', base64('%PDF-1.4 first'), 'first.pdf'),
+    attachment('image/png', base64('not a pdf'), 'logo.png'),
+    attachment('APPLICATION/PDF', base64('%PDF-1.7 second'), 'second.pdf')
+  )
+  expect(
+    embeddedPdfs(xml).map(({filename, bytes}) => [filename, String(bytes)])
+  ).toEqual([
+    ['first.pdf', '%PDF-1.4 first'],
+    ['second.pdf', '%PDF-1.7 second'],
+  ])
+})
+
+test('an attachment that does not decode to a PDF is an error', async () => {
+  const garbled = await minimalXmlWith(
+    attachment('application/pdf', 'JVBER*i0x')
+  )
+  expect(() => embeddedPdfs(garbled)).toThrow(
+    'embedded a.pdf is not valid base64'
+  )
+  const notPdf = await minimalXmlWith(
+    attachment('application/pdf', base64('<html>'))
+  )
+  expect(() => embeddedPdfs(notPdf)).toThrow(
+    'embedded a.pdf is marked application/pdf but is not a PDF'
   )
 })
