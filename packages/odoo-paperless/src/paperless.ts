@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import type {Config} from './config.ts'
+import {unreachable} from './http.ts'
 
 /** The API version this client speaks; paperless-ngx 3.3 answers it. */
 const API_VERSION = 10
@@ -382,6 +383,8 @@ export class Paperless {
       method,
       headers,
       ...(body === undefined ? {} : {body}),
+    }).catch((error: unknown) => {
+      throw unreachable('paperless', this.#url, 'paperless.url', error)
     })
     if (response.status === 401) {
       throw new Error(

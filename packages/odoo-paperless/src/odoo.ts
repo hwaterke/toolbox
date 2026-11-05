@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
+import {unreachable} from './http.ts'
 
 /** The `account.move` types in scope: invoices, bills and their credit notes. */
 export const MOVE_TYPES = [
@@ -236,6 +237,8 @@ export class Odoo {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+    }).catch((error: unknown) => {
+      throw unreachable('odoo', this.#url, 'odoo.url', error)
     })
     if (response.status === 401) {
       throw new Error(

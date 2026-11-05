@@ -188,8 +188,7 @@ test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', a
     stderr: `${named}: storagePaths.sales: missing\n`,
   })
 
-  // A good config with its .env gets as far as sync itself, which without
-  // --dry-run refuses before any call.
+  // A good config with its .env gets as far as sync itself.
   await writeFile(named, CONFIG)
   const envFile = nodePath.join(dir, '.env')
   await expect(
@@ -201,10 +200,16 @@ test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', a
   await writeFile(envFile, 'ODOO_API_KEY=a\nPAPERLESS_TOKEN=b\n', {
     mode: 0o600,
   })
+  // Port 2 on this machine: nothing answers, and nothing leaves it.
+  const local = 'http://127.0.0.1:2'
+  await writeFile(
+    named,
+    CONFIG.replace('http://paperless.example.org:8000', local)
+  )
   await expect(
     run(BIN, ['sync', '--config', named], {env})
   ).rejects.toMatchObject({
     code: 1,
-    stderr: 'odoo-paperless sync can only plan yet; run it with --dry-run\n',
+    stderr: `paperless cannot be reached at ${local} (ECONNREFUSED); check paperless.url in the config, and the network\n`,
   })
 })
