@@ -52,6 +52,8 @@ workspace dependency into a real directory — `pnpm deploy`, `npm pack`, copyin
 - `exiftool`, for `exif-datify`, `media-probe` and `fs-indexer exif`
 - Typst 0.15, for `odoo-paperless`, which renders e-invoice PDFs with it; CI
   installs the same version
+- `pdftotext`, from poppler or xpdf, for the `odoo-paperless` tests, which read
+  the text of the e-invoice PDFs as Paperless does
 - Python 3.12 and `uv`, for the `fs-indexer` raw-hash helper in
   `packages/fs-indexer/python`
 

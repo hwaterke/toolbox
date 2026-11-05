@@ -13,9 +13,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The media-probe suite shells out to exiftool.
-      - name: Install ExifTool
-        run: sudo apt-get install -y libimage-exiftool-perl
+      # The media-probe suite shells out to exiftool, and the odoo-paperless
+      # suite to pdftotext, from poppler like Paperless.
+      - name: Install ExifTool and Poppler
+        run: sudo apt-get install -y libimage-exiftool-perl poppler-utils
 
       # odoo-paperless renders PDFs with typst. Keep the minor version the
       # same as the Mac's, so a template behaves the same in CI.
