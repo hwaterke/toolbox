@@ -250,13 +250,16 @@ test('upload sends the file and its metadata, then waits for the document id (T7
   let polls = 0
   const {calls, fetch} = stub({
     'POST /api/documents/post_document/': () => 'task-uuid-1',
+    'PATCH /api/documents/123/': () => DOC,
     'GET /api/tasks/': () => {
       polls++
-      return polls < 3
-        ? [{status: polls === 1 ? 'PENDING' : 'STARTED'}]
+      // Not listed yet, then pending, then started: all waited for.
+      if (polls === 1) return []
+      return polls < 4
+        ? [{status: polls === 2 ? 'pending' : 'started'}]
         : [
             {
-              status: 'SUCCESS',
+              status: 'success',
               result: 'Success',
               result_data: {document_id: 123},
             },
@@ -264,7 +267,13 @@ test('upload sends the file and its metadata, then waits for the document id (T7
     },
   })
   expect(await client(fetch).upload(UPLOAD)).toBe(123)
-  const [post, ...tasks] = calls
+  const [post, ...rest] = calls
+  const tasks = rest.slice(0, -1)
+  // Consuming adds the inbox tags; the tags asked are set again (T12).
+  const retag = rest.at(-1)
+  expect(retag?.method).toBe('PATCH')
+  expect(retag?.path).toBe('/api/documents/123/')
+  expect(JSON.parse(retag?.body as string)).toEqual({tags: [20, 21]})
   const form = post?.body as FormData
   const file = form.get('document') as File
   expect(file.name).toBe('F-2026-0042.pdf')
@@ -283,23 +292,27 @@ test('upload sends the file and its metadata, then waits for the document id (T7
   })
   // The browser sets the multipart boundary; no JSON content type here.
   expect(post?.headers['Content-Type']).toBeUndefined()
-  expect(tasks).toHaveLength(3)
+  expect(tasks).toHaveLength(4)
   for (const task of tasks)
     expect(task.query.get('task_id')).toBe('task-uuid-1')
 })
 
-test('an upload that fails, or never finishes, says so', async () => {
+test('an upload that fails says so at once, and one that never finishes after the timeout', async () => {
   const failing = stub({
     'POST /api/documents/post_document/': () => 'task-uuid-2',
-    'GET /api/tasks/': () => [{status: 'FAILURE', result: 'Not a PDF'}],
+    'GET /api/tasks/': () => [{status: 'failure', result: 'Not a PDF'}],
   })
   await expect(client(failing.fetch).upload(UPLOAD)).rejects.toThrow(
     'paperless could not consume F-2026-0042.pdf: Not a PDF'
   )
+  // At once, without waiting for the timeout.
+  expect(
+    failing.calls.filter((call) => call.path === '/api/tasks/')
+  ).toHaveLength(1)
 
   const slow = stub({
     'POST /api/documents/post_document/': () => 'task-uuid-3',
-    'GET /api/tasks/': () => [{status: 'STARTED'}],
+    'GET /api/tasks/': () => [{status: 'started'}],
   })
   await expect(client(slow.fetch).upload(UPLOAD)).rejects.toThrow(
     'paperless has not consumed F-2026-0042.pdf after 3 s; look at task task-uuid-3 in Paperless'
@@ -308,6 +321,22 @@ test('an upload that fails, or never finishes, says so', async () => {
   expect(slow.calls.filter((call) => call.path === '/api/tasks/')).toHaveLength(
     4
   )
+})
+
+test('a task status this client does not know fails at once, naming it', async () => {
+  // Upper case, as an older guess of the API expected.
+  const unknown = stub({
+    'POST /api/documents/post_document/': () => 'task-uuid-4',
+    'GET /api/tasks/': () => [
+      {status: 'SUCCESS', result_data: {document_id: 5}},
+    ],
+  })
+  await expect(client(unknown.fetch).upload(UPLOAD)).rejects.toThrow(
+    'paperless task task-uuid-4 for F-2026-0042.pdf has status "SUCCESS", which this client does not know; look at it in Paperless'
+  )
+  expect(
+    unknown.calls.filter((call) => call.path === '/api/tasks/')
+  ).toHaveLength(1)
 })
 
 test('update merges the custom fields and sends the whole list (T8)', async () => {

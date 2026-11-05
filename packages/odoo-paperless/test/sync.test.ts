@@ -21,6 +21,7 @@ const pdf = (text: string) => Buffer.from(`%PDF-1.7 ${text}`)
 // Paperless ids, as config.yaml's names resolve in the fake below.
 const TYPE = {invoice: 1, creditNote: 2, eInvoice: 3}
 const FIELD = {amount: 10, odooId: 11, eInvoice: 12}
+const INBOX = 29
 
 const move = (fields: Record<string, unknown>) => ({
   move_type: 'in_invoice',
@@ -227,6 +228,7 @@ class FakePaperless {
       return page([
         {id: 20, name: 'example-co'},
         {id: 21, name: 'peppol'},
+        {id: INBOX, name: 'inbox'},
       ])
     if (method === 'GET' && path === '/api/storage_paths/')
       return page([
@@ -293,7 +295,8 @@ class FakePaperless {
           correspondent: Number(form.get('correspondent')),
           document_type: Number(form.get('document_type')),
           storage_path: Number(form.get('storage_path')),
-          tags: form.getAll('tags').map(Number),
+          // Consuming adds the inbox tag, whatever the upload asks (T12).
+          tags: [...form.getAll('tags').map(Number), INBOX],
           created: form.get('created') as string,
           custom_fields: Object.entries(customFields).map(([field, value]) => ({
             field: Number(field),
@@ -308,10 +311,10 @@ class FakePaperless {
     if (method === 'GET' && path === '/api/tasks/') {
       const id = this.tasks.get(url.searchParams.get('task_id') ?? '')
       return id === 'failed'
-        ? [{status: 'FAILURE', result: 'broken.pdf: not a PDF'}]
+        ? [{status: 'failure', result: 'broken.pdf: not a PDF'}]
         : [
             {
-              status: 'SUCCESS',
+              status: 'success',
               result: 'Success',
               result_data: {document_id: id},
             },
@@ -531,6 +534,13 @@ test('sync carries the plan out, and a failing move does not stop the others', a
   expect(paperless.field(501, FIELD.eInvoice)).toEqual([502])
   expect(paperless.field(102, FIELD.eInvoice)).toEqual([503])
   expect(paperless.field(503, FIELD.eInvoice)).toEqual([102])
+
+  // No new document is left in the inbox (T12).
+  for (const id of [500, 501, 502, 503, 504]) {
+    expect(paperless.documents.get(id)?.tags, `document ${id}`).not.toContain(
+      INBOX
+    )
+  }
 
   // Exactly one document per move has an Amount.
   for (const odooId of [1, 2, 3, 6, 7, 9]) {

@@ -245,7 +245,8 @@ export class Paperless {
 
   /**
    * Uploads a document with its metadata, waits for Paperless to consume it
-   * and returns its id (T7).
+   * and returns its id (T7). Its tags are then set again to exactly the
+   * ones asked, as consuming adds the inbox tags (T12).
    */
   async upload(upload: Upload): Promise<number> {
     const form = new FormData()
@@ -267,7 +268,13 @@ export class Paperless {
     const task = z
       .string()
       .parse(await this.#request('POST', '/api/documents/post_document/', form))
-    return this.#waitFor(task, upload.file.name)
+    const id = await this.#waitFor(task, upload.file.name)
+    await this.#request(
+      'PATCH',
+      `/api/documents/${id}/`,
+      JSON.stringify({tags: upload.tags})
+    )
+    return id
   }
 
   /**
@@ -313,19 +320,30 @@ export class Paperless {
     const path = `/api/tasks/?${new URLSearchParams({task_id: task})}`
     for (let waited = 0; ; waited += this.#pollInterval) {
       const [found] = Tasks.parse(await this.#request('GET', path))
-      if (found?.status === 'SUCCESS') {
-        const id = found.result_data?.document_id
-        if (id == null) {
-          throw new Error(
-            `paperless consumed ${name} but gave no document id: ${found.result ?? 'no message'}`
-          )
+      // The exact values 3.3 answers, in lower case. A task not listed yet
+      // is waited for like a pending one.
+      switch (found?.status) {
+        case 'success': {
+          const id = found.result_data?.document_id
+          if (id == null) {
+            throw new Error(
+              `paperless consumed ${name} but gave no document id: ${found.result ?? 'no message'}`
+            )
+          }
+          return id
         }
-        return id
-      }
-      if (found?.status === 'FAILURE' || found?.status === 'REVOKED') {
-        throw new Error(
-          `paperless could not consume ${name}: ${found.result ?? found.status}`
-        )
+        case 'failure':
+          throw new Error(
+            `paperless could not consume ${name}: ${found.result ?? 'no message'}`
+          )
+        case undefined:
+        case 'pending':
+        case 'started':
+          break
+        default:
+          throw new Error(
+            `paperless task ${task} for ${name} has status ${JSON.stringify(found?.status)}, which this client does not know; look at it in Paperless`
+          )
       }
       if (waited >= this.#pollTimeout) {
         throw new Error(
