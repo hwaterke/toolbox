@@ -203,6 +203,37 @@ test('documents are looked up by Odoo ID and by checksum', async () => {
   }
 })
 
+test('the missing targets of a document link take two lookups, whatever their number (T13)', async () => {
+  const {calls, fetch} = stub({
+    'GET /api/documents/': (call) =>
+      call.query.has('id__in')
+        ? page([{id: 101}])
+        : page([
+            {...DOC, id: 101, custom_fields: [{field: 12, value: [102]}]},
+            {...DOC, id: 103, custom_fields: [{field: 12, value: [101, 104]}]},
+            {...DOC, id: 105, custom_fields: [{field: 12, value: null}]},
+          ]),
+  })
+  expect(await client(fetch).missingLinkTargets(12)).toEqual(
+    new Set([102, 104])
+  )
+  const [linking, existing] = calls
+  expect(JSON.parse(linking?.query.get('custom_field_query') ?? '')).toEqual([
+    12,
+    'exists',
+    true,
+  ])
+  expect(existing?.query.get('id__in')?.split(',').map(Number).sort()).toEqual([
+    101, 102, 104,
+  ])
+  expect(calls).toHaveLength(2)
+
+  // No link at all: nothing to look up.
+  const none = stub({'GET /api/documents/': () => page([DOC])})
+  expect(await client(none.fetch).missingLinkTargets(12)).toEqual(new Set())
+  expect(none.calls).toHaveLength(1)
+})
+
 test('candidates are a correspondent’s documents of the types, with their text', async () => {
   const {calls, fetch} = stub({
     'GET /api/documents/': () =>

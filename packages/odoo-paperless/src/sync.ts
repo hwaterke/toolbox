@@ -48,6 +48,9 @@ export async function sync(
 ): Promise<number> {
   const schema = await paperless.schema(config, configFile)
   const moves = await odoo.moves(options.since)
+  const missing = await paperless.missingLinkTargets(
+    schema.customFields.eInvoice
+  )
   const unmapped = new Map<string, Move['partner']>()
   const candidates = new Map<number, Promise<PaperlessDocument[]>>()
   let failed = false
@@ -65,7 +68,7 @@ export async function sync(
         config,
         candidates
       )
-      plan = planMove(move, files, state, schema, config)
+      plan = planMove(move, files, {...state, missing}, schema, config)
     } catch (error) {
       failed = true
       output.err(`${label(move)}: failed: ${(error as Error).message}`)
@@ -101,11 +104,12 @@ export async function sync(
       }
     }
     const parts: string[] = []
+    const field = config.customFields.eInvoice
     if (plan.original !== undefined) {
-      parts.push(originalPart(plan.original, done.original))
+      parts.push(originalPart(plan.original, done.original, field))
     }
     if (plan.eInvoice !== undefined) {
-      parts.push(eInvoicePart(plan.eInvoice, done.eInvoice))
+      parts.push(eInvoicePart(plan.eInvoice, done.eInvoice, field))
     }
     if (files.otherPdfs.length > 0) {
       parts.push(`not uploaded: ${files.otherPdfs.join(', ')}`)
@@ -232,7 +236,14 @@ async function carryOut(
       await linkBack(paperless, schema, move, originalId, id)
     }
   } else if (eInvoice !== undefined) {
-    await paperless.update(eInvoice.document, eInvoice.changes)
+    const customFields = new Map(eInvoice.changes.customFields)
+    if (eInvoice.linkToNewOriginal && originalId !== undefined) {
+      customFields.set(schema.customFields.eInvoice, [originalId])
+    }
+    await paperless.update(eInvoice.document, {
+      ...eInvoice.changes,
+      ...(customFields.size === 0 ? {} : {customFields}),
+    })
   }
   return done
 }
@@ -263,24 +274,39 @@ async function linkBack(
   })
 }
 
-function originalPart(plan: OriginalPlan, id: number | undefined): string {
+function originalPart(
+  plan: OriginalPlan,
+  id: number | undefined,
+  field: string
+): string {
   if (plan.action === 'upload') {
     return id === undefined ? 'upload original' : `uploaded original #${id}`
   }
-  return `original ${plan.action} #${plan.document.id}${filled(plan.filled)}`
+  return `original ${plan.action} #${plan.document.id}${filled(plan.filled)}${stale(plan.stale, field)}`
 }
 
-function eInvoicePart(plan: EInvoicePlan, id: number | undefined): string {
+function eInvoicePart(
+  plan: EInvoicePlan,
+  id: number | undefined,
+  field: string
+): string {
   if (plan.action === 'upload') {
     return id === undefined
       ? 'render and upload e-invoice'
       : `rendered and uploaded e-invoice #${id}`
   }
-  return `e-invoice #${plan.document.id}${filled(plan.filled)}`
+  return `e-invoice #${plan.document.id}${filled(plan.filled)}${stale(plan.stale, field)}`
 }
 
 function filled(names: string[]): string {
   return names.length === 0 ? '' : ` (fill ${names.join(', ')})`
+}
+
+/** `(stale E-invoice link #500)`: a link to a missing document, replaced. */
+function stale(ids: number[] | undefined, field: string): string {
+  return ids === undefined || ids.length === 0
+    ? ''
+    : ` (stale ${field} link ${ids.map((id) => `#${id}`).join(', ')})`
 }
 
 function describe(problem: Problem): string {

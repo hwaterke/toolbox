@@ -154,6 +154,8 @@ interface StoredDocument {
 /**
  * A Paperless in memory. Like 3.3: a PATCH of custom_fields replaces the
  * list (T8) and writes the back-link of a document link; an upload does not.
+ * A deleted document is gone from every answer, but the links to it stay,
+ * and a PATCH that sends one back is refused (T13).
  */
 class FakePaperless {
   documents = new Map<number, StoredDocument>()
@@ -247,10 +249,20 @@ class FakePaperless {
       let found = [...this.documents.values()]
       const query = q.get('custom_field_query')
       if (query !== null) {
-        const [field, , value] = JSON.parse(query) as [number, string, unknown]
+        const [field, op, value] = JSON.parse(query) as [
+          number,
+          string,
+          unknown,
+        ]
         found = found.filter((d) =>
-          d.custom_fields.some((f) => f.field === field && f.value === value)
+          d.custom_fields.some(
+            (f) => f.field === field && (op === 'exists' || f.value === value)
+          )
         )
+      }
+      const ids = q.get('id__in')
+      if (ids !== null) {
+        found = found.filter((d) => ids.split(',').map(Number).includes(d.id))
       }
       const checksum = q.get('checksum__iexact')
       if (checksum !== null)
@@ -324,6 +336,27 @@ class FakePaperless {
     if (method === 'PATCH' && patch !== null) {
       const document = this.documents.get(Number(patch[1]))!
       const changes = body as Record<string, unknown>
+      const sent = (changes['custom_fields'] ?? []) as {
+        field: number
+        value: unknown
+      }[]
+      const targets = sent
+        .filter((f) => f.field === FIELD.eInvoice && Array.isArray(f.value))
+        .flatMap((f) => f.value as number[])
+      if (targets.some((target) => !this.documents.has(target))) {
+        return Response.json(
+          {
+            custom_fields: [
+              {
+                non_field_errors: [
+                  "Some documents in value don't exist or were specified twice.",
+                ],
+              },
+            ],
+          },
+          {status: 400}
+        )
+      }
       for (const [key, value] of Object.entries(changes)) {
         ;(document as unknown as Record<string, unknown>)[key] = value
       }
@@ -371,7 +404,8 @@ function fetchFor(paperless: FakePaperless, calls: Call[]) {
       typeof init.body === 'string' ? JSON.parse(init.body) : init.body
     calls.push({method, url, body})
     if (url.origin === PAPERLESS) {
-      return Response.json(await paperless.handle(method, url, body))
+      const answer = await paperless.handle(method, url, body)
+      return answer instanceof Response ? answer : Response.json(answer)
     }
     switch (`${method} ${url.pathname}`) {
       case 'POST /json/2/account.move/search_read':
@@ -584,6 +618,63 @@ test('a second sync straight after plans skip for every move and writes nothing'
       .filter((call) => call.url.pathname.endsWith('/post_document/'))
       .map(() => 'upload')
   ).toEqual(['upload'])
+})
+
+test('a link to a deleted e-invoice is replaced by a new one, linked both ways (T13)', async () => {
+  const {paperless} = await run({dryRun: false})
+  // Move 6's original is #501 and its e-invoice #502; move 7's original is
+  // #102 and its e-invoice #503. Deleting both leaves the originals' links.
+  paperless.documents.delete(502)
+  paperless.documents.delete(503)
+  expect(paperless.field(501, FIELD.eInvoice)).toEqual([502])
+
+  const planned = await run({dryRun: true}, paperless)
+  expect(planned.out).toEqual([
+    'BILL/2026/03/0001 (F-2026-0041): skip',
+    'BILL/2026/03/0002 (F-2026-0042): skip',
+    'BILL/2026/03/0003 (F-2026-0043): skip',
+    'BILL/2026/03/0006 (F-2026-0046): original linked #501 (stale E-invoice link #502); render and upload e-invoice',
+    'BILL/2026/03/0007 (F-2026-0047): original linked #102 (stale E-invoice link #503); render and upload e-invoice',
+    'BILL/2026/03/0008 (F-2026-0048): upload original',
+    'RINV/2026/00001: skip',
+  ])
+
+  const healed = await run({dryRun: false}, paperless)
+  expect(healed.out).toEqual([
+    'BILL/2026/03/0001 (F-2026-0041): skip',
+    'BILL/2026/03/0002 (F-2026-0042): skip',
+    'BILL/2026/03/0003 (F-2026-0043): skip',
+    'BILL/2026/03/0006 (F-2026-0046): original linked #501 (stale E-invoice link #502); rendered and uploaded e-invoice #505',
+    'BILL/2026/03/0007 (F-2026-0047): original linked #102 (stale E-invoice link #503); rendered and uploaded e-invoice #506',
+    'RINV/2026/00001: skip',
+  ])
+  expect(healed.err.filter((line) => /000[67]/.test(line))).toEqual([])
+  expect(paperless.field(501, FIELD.eInvoice)).toEqual([505])
+  expect(paperless.field(505, FIELD.eInvoice)).toEqual([501])
+  expect(paperless.field(102, FIELD.eInvoice)).toEqual([506])
+  expect(paperless.field(506, FIELD.eInvoice)).toEqual([102])
+  // The Amount stays on the original only.
+  expect(paperless.field(505, FIELD.amount)).toBeUndefined()
+
+  const again = await run({dryRun: false}, paperless)
+  expect(again.out.every((line) => line.endsWith(': skip'))).toBe(true)
+  expect(again.out).toHaveLength(6)
+})
+
+test('an e-invoice whose original was deleted is linked to the new one at once (T13)', async () => {
+  const {paperless} = await run({dryRun: false})
+  paperless.documents.delete(501)
+  expect(paperless.field(502, FIELD.eInvoice)).toEqual([501])
+
+  const healed = await run({dryRun: false}, paperless)
+  expect(healed.out).toContain(
+    'BILL/2026/03/0006 (F-2026-0046): uploaded original #505; e-invoice #502 (stale E-invoice link #501)'
+  )
+  expect(paperless.field(505, FIELD.eInvoice)).toEqual([502])
+  expect(paperless.field(502, FIELD.eInvoice)).toEqual([505])
+
+  const again = await run({dryRun: false}, paperless)
+  expect(again.out).toContain('BILL/2026/03/0006 (F-2026-0046): skip')
 })
 
 test('the closest correspondent: a name inside the other first, else the fewest edits', () => {

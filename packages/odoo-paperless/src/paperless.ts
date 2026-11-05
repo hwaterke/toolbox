@@ -217,6 +217,37 @@ export class Paperless {
     })
   }
 
+  /**
+   * The ids that the document-link field `field` points to, on any document,
+   * but that are no document: deleted, or in the trash (T13). Two lookups,
+   * whatever the number of links.
+   */
+  async missingLinkTargets(field: number): Promise<Set<number>> {
+    const linking = await this.#documents({
+      custom_field_query: JSON.stringify([field, 'exists', true]),
+    })
+    const targets = new Set<number>()
+    for (const document of linking) {
+      for (const instance of document.customFields) {
+        if (instance.field !== field || !Array.isArray(instance.value)) continue
+        for (const id of instance.value) {
+          if (typeof id === 'number') targets.add(id)
+        }
+      }
+    }
+    if (targets.size === 0) return new Set()
+    const found = await this.#all(
+      'documents',
+      z.object({id: z.number().int()}),
+      {
+        id__in: [...targets].join(','),
+        fields: 'id',
+      }
+    )
+    const existing = new Set(found.map((document) => document.id))
+    return new Set([...targets].filter((id) => !existing.has(id)))
+  }
+
   /** The documents whose original file has this SHA-256 (T5). */
   byChecksum(sha256: string): Promise<PaperlessDocument[]> {
     return this.#documents({checksum__iexact: sha256})

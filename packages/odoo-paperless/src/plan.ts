@@ -14,6 +14,11 @@ export interface PaperlessState {
    * with their OCR text.
    */
   candidates: PaperlessDocument[]
+  /**
+   * The ids that an `E-invoice` link points to but that are no document,
+   * trashed ones included (T13). A link to one counts as no link.
+   */
+  missing?: ReadonlySet<number>
 }
 
 /** The metadata of a document to upload. Its file is added when it is run. */
@@ -33,6 +38,8 @@ export interface Update {
   document: PaperlessDocument
   changes: Changes
   filled: string[]
+  /** The missing documents its `E-invoice` link held, which it replaces. */
+  stale?: number[]
 }
 
 export type OriginalPlan =
@@ -40,7 +47,11 @@ export type OriginalPlan =
   | {action: 'upload'; metadata: Metadata}
 
 export type EInvoicePlan =
-  | ({action: 'present'} & Update)
+  | ({
+      action: 'present'
+      /** Set the `E-invoice` field to the original uploaded just before. */
+      linkToNewOriginal?: boolean
+    } & Update)
   | {
       action: 'upload'
       metadata: Metadata
@@ -160,6 +171,7 @@ export function planMove(
     tags,
   }
   const existingEInvoice = eInvoices[0]
+  const missing = state.missing ?? new Set<number>()
 
   // The original: already linked, else found, else uploaded.
   let found: Found | undefined
@@ -188,10 +200,23 @@ export function planMove(
   }
   let original: OriginalPlan | undefined
   if (found !== undefined) {
-    original = {
-      action: found.action,
-      ...fillEmpty(found.document, wanted, label),
+    const update = fillEmpty(found.document, wanted, label)
+    const link = liveLink(found.document, fields.eInvoice, missing)
+    if (link.stale.length > 0) {
+      // Paperless refuses a PATCH that sends the missing id back, so the
+      // field is replaced: by the E-invoice there is, else emptied until
+      // sync links the one it uploads.
+      const value =
+        link.ids.length > 0
+          ? link.ids
+          : existingEInvoice === undefined
+            ? null
+            : [existingEInvoice.id]
+      update.changes.customFields = new Map(update.changes.customFields)
+      update.changes.customFields.set(fields.eInvoice, value)
+      update.stale = link.stale
     }
+    original = {action: found.action, ...update}
   } else if (files.original !== undefined) {
     original = {action: 'upload', metadata: {title: number, ...wanted}}
   }
@@ -206,21 +231,33 @@ export function planMove(
       const owned = new Map<number, unknown>([
         [fields.amount, hasOriginal ? null : amount],
       ])
-      if (originalId !== undefined) owned.set(fields.eInvoice, [originalId])
+      const link = liveLink(existingEInvoice, fields.eInvoice, missing)
+      if (originalId !== undefined && link.ids.length === 0) {
+        owned.set(fields.eInvoice, [originalId])
+      }
       const changes = new Map<number, unknown>()
       const filled: string[] = []
       for (const [field, value] of owned) {
         const current = valueOf(existingEInvoice, field)
         if (sameValue(current, value)) continue
-        if (field === fields.eInvoice && !isEmpty(current)) continue
+        if (field === fields.eInvoice && link.stale.length === 0) {
+          if (!isEmpty(current)) continue
+        }
         changes.set(field, value)
         filled.push(value === null ? `${label(field)} cleared` : label(field))
+      }
+      if (link.stale.length > 0 && !changes.has(fields.eInvoice)) {
+        changes.set(fields.eInvoice, link.ids.length > 0 ? link.ids : null)
       }
       eInvoice = {
         action: 'present',
         document: existingEInvoice,
         changes: changes.size === 0 ? {} : {customFields: changes},
         filled,
+        ...(link.stale.length > 0 ? {stale: link.stale} : {}),
+        ...(original?.action === 'upload' && link.ids.length === 0
+          ? {linkToNewOriginal: true}
+          : {}),
       }
     } else {
       eInvoice = {
@@ -243,7 +280,10 @@ export function planMove(
   }
 
   const idle = (plan: OriginalPlan | EInvoicePlan | undefined) =>
-    plan === undefined || ('filled' in plan && plan.filled.length === 0)
+    plan === undefined ||
+    ('filled' in plan &&
+      plan.filled.length === 0 &&
+      (plan.stale ?? []).length === 0)
   return {
     status: idle(original) && idle(eInvoice) ? 'skip' : 'act',
     ...(original === undefined ? {} : {original}),
@@ -377,6 +417,25 @@ function fillEmpty(
   }
   if (customFields.size > 0) changes.customFields = customFields
   return {document, changes, filled}
+}
+
+/**
+ * The ids a document-link field holds, split into those of documents that
+ * exist and those of missing ones.
+ */
+function liveLink(
+  document: PaperlessDocument,
+  field: number,
+  missing: ReadonlySet<number>
+): {ids: number[]; stale: number[]} {
+  const value = valueOf(document, field)
+  const all = Array.isArray(value)
+    ? value.filter((id): id is number => typeof id === 'number')
+    : []
+  return {
+    ids: all.filter((id) => !missing.has(id)),
+    stale: all.filter((id) => missing.has(id)),
+  }
 }
 
 function valueOf(document: PaperlessDocument, field: number): unknown {
