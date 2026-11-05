@@ -188,7 +188,8 @@ test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', a
     stderr: `${named}: storagePaths.sales: missing\n`,
   })
 
-  // A good config with its .env gets as far as sync itself.
+  // A good config with its .env gets as far as sync itself, which without
+  // --dry-run refuses before any call.
   await writeFile(named, CONFIG)
   const envFile = nodePath.join(dir, '.env')
   await expect(
@@ -204,6 +205,6 @@ test('sync reads the config under XDG_CONFIG_HOME, or the one --config names', a
     run(BIN, ['sync', '--config', named], {env})
   ).rejects.toMatchObject({
     code: 1,
-    stderr: 'odoo-paperless sync is not written yet\n',
+    stderr: 'odoo-paperless sync can only plan yet; run it with --dry-run\n',
   })
 })

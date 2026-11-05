@@ -1,8 +1,11 @@
 import {parseArgs} from 'node:util'
 import {defaultConfigFile, loadConfig} from './config.ts'
 import {COMMAND_HELP, OVERVIEW} from './help.ts'
+import {Odoo} from './odoo.ts'
+import {Paperless} from './paperless.ts'
 import {render} from './render.ts'
 import {loadSecrets} from './secrets.ts'
+import {sync} from './sync.ts'
 
 export const USAGE =
   'usage: odoo-paperless sync|render [args], or odoo-paperless --help'
@@ -46,11 +49,27 @@ export async function main(argv: readonly string[]): Promise<number> {
           },
         })
         const configFile = values.config ?? defaultConfigFile()
-        await loadConfig(configFile)
-        await loadSecrets(configFile, (warning) => {
+        const config = await loadConfig(configFile)
+        const secrets = await loadSecrets(configFile, (warning) => {
           process.stderr.write(`${warning}\n`)
         })
-        throw new Error('odoo-paperless sync is not written yet')
+        return await sync(
+          new Odoo({url: config.odoo.url, apiKey: secrets.odooApiKey}),
+          new Paperless({
+            url: config.paperless.url,
+            token: secrets.paperlessToken,
+          }),
+          config,
+          configFile,
+          {
+            ...(values.since === undefined ? {} : {since: values.since}),
+            dryRun: values['dry-run'] === true,
+          },
+          {
+            out: (line) => process.stdout.write(`${line}\n`),
+            err: (line) => process.stderr.write(`${line}\n`),
+          }
+        )
       }
       default:
         process.stderr.write(`${USAGE}\n`)

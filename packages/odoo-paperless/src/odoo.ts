@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {z} from 'zod'
 
 /** The `account.move` types in scope: invoices, bills and their credit notes. */
@@ -105,9 +106,12 @@ const AttachmentRecord = z
   }))
 export type Attachment = z.output<typeof AttachmentRecord>
 
+// `raw` is base64 in JSON-2; `datas` is gone on Odoo 19.3. `checksum` is
+// the SHA-1 of the content.
 const AttachmentData = z.object({
   id: z.number().int(),
-  datas: maybe(z.base64()),
+  raw: maybe(z.base64()),
+  checksum: maybe(z.string()),
 })
 
 const ErrorBody = z.object({message: z.string()})
@@ -189,18 +193,30 @@ export class Odoo {
     })
   }
 
-  /** The bytes of one attachment, exactly as Odoo stores them. */
+  /**
+   * The bytes of one attachment, exactly as Odoo stores them: checked
+   * against the SHA-1 Odoo keeps of them.
+   */
   async attachmentBytes(attachmentId: number): Promise<Buffer> {
     const [record] = z.array(AttachmentData).parse(
       await this.#call('ir.attachment', 'read', {
         ids: [attachmentId],
-        fields: ['datas'],
+        fields: ['raw', 'checksum'],
       })
     )
     if (record === undefined) {
       throw new Error(`odoo: attachment ${attachmentId} does not exist`)
     }
-    return Buffer.from(record.datas ?? '', 'base64')
+    const bytes = Buffer.from(record.raw ?? '', 'base64')
+    if (
+      record.checksum !== undefined &&
+      createHash('sha1').update(bytes).digest('hex') !== record.checksum
+    ) {
+      throw new Error(
+        `odoo: attachment ${attachmentId} did not arrive whole: its SHA-1 is not the one Odoo has; run again`
+      )
+    }
+    return bytes
   }
 
   async #call(
