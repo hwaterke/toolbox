@@ -1,0 +1,23 @@
+{
+  "name": "paperless",
+  "description": "CLI for an agent or a person to search, read, file and fix documents in Paperless-ngx, with batches that can be undone",
+  "version": "0.0.1",
+  "author": "Harold Waterkeyn",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "paperless": "./bin/run.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hwaterke/paperless-client": "workspace:*",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
+  }
+}

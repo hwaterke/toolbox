@@ -1,12 +1,6 @@
+import {PaperlessClient} from '@hwaterke/paperless-client'
 import {z} from 'zod'
 import type {Config} from './config.ts'
-import {unreachable} from './http.ts'
-
-/** The API version this client speaks; paperless-ngx 3.3 answers it. */
-const API_VERSION = 10
-
-const Page = <T extends z.ZodType>(item: T) =>
-  z.object({next: z.string().nullable(), results: z.array(item)})
 
 const Named = z.object({id: z.number().int(), name: z.string()})
 const CustomFieldDefinition = Named.extend({data_type: z.string()})
@@ -54,16 +48,6 @@ const DOCUMENT_FIELDS = [
   'created',
   'custom_fields',
 ]
-
-const Task = z.object({
-  status: z.string(),
-  result: z.string().nullish(),
-  result_data: z.object({document_id: z.number().int().nullish()}).nullish(),
-})
-const Tasks = z.union([
-  z.array(Task),
-  Page(Task).transform((page) => page.results),
-])
 
 /** The ids of every name in `config.yaml`, resolved in Paperless. */
 export interface Schema {
@@ -118,22 +102,10 @@ export interface PaperlessOptions {
 
 /** A client for the Paperless-ngx REST API. */
 export class Paperless {
-  readonly #url: string
-  readonly #token: string
-  readonly #fetch: typeof fetch
-  readonly #sleep: (ms: number) => Promise<void>
-  readonly #pollInterval: number
-  readonly #pollTimeout: number
+  readonly #client: PaperlessClient
 
   constructor(options: PaperlessOptions) {
-    this.#url = options.url.replace(/\/+$/, '')
-    this.#token = options.token
-    this.#fetch = options.fetch ?? globalThis.fetch
-    this.#sleep =
-      options.sleep ??
-      ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-    this.#pollInterval = options.pollInterval ?? 1000
-    this.#pollTimeout = options.pollTimeout ?? 5 * 60 * 1000
+    this.#client = new PaperlessClient(options)
   }
 
   /**
@@ -143,11 +115,11 @@ export class Paperless {
   async schema(config: Config, configFile: string): Promise<Schema> {
     const [documentTypes, customFields, tags, storagePaths, correspondents] =
       await Promise.all([
-        this.#all('document_types', Named),
-        this.#all('custom_fields', CustomFieldDefinition),
-        this.#all('tags', Named),
-        this.#all('storage_paths', Named),
-        this.#all('correspondents', Named),
+        this.#client.all('document_types', Named),
+        this.#client.all('custom_fields', CustomFieldDefinition),
+        this.#client.all('tags', Named),
+        this.#client.all('storage_paths', Named),
+        this.#client.all('correspondents', Named),
       ])
     const problems: string[] = []
     const pick = <K extends string, T extends {id: number; name: string}>(
@@ -236,7 +208,7 @@ export class Paperless {
       }
     }
     if (targets.size === 0) return new Set()
-    const found = await this.#all(
+    const found = await this.#client.all(
       'documents',
       z.object({id: z.number().int()}),
       {
@@ -298,9 +270,15 @@ export class Paperless {
     )
     const task = z
       .string()
-      .parse(await this.#request('POST', '/api/documents/post_document/', form))
-    const id = await this.#waitFor(task, upload.file.name)
-    await this.#request(
+      .parse(
+        await this.#client.request(
+          'POST',
+          '/api/documents/post_document/',
+          form
+        )
+      )
+    const id = await this.#client.waitForTask(task, upload.file.name)
+    await this.#client.request(
       'PATCH',
       `/api/documents/${id}/`,
       JSON.stringify({tags: upload.tags})
@@ -340,117 +318,22 @@ export class Paperless {
       }))
     }
     if (Object.keys(body).length === 0) return
-    await this.#request(
+    await this.#client.request(
       'PATCH',
       `/api/documents/${document.id}/`,
       JSON.stringify(body)
     )
   }
 
-  async #waitFor(task: string, name: string): Promise<number> {
-    const path = `/api/tasks/?${new URLSearchParams({task_id: task})}`
-    for (let waited = 0; ; waited += this.#pollInterval) {
-      const [found] = Tasks.parse(await this.#request('GET', path))
-      // The exact values 3.3 answers, in lower case. A task not listed yet
-      // is waited for like a pending one.
-      switch (found?.status) {
-        case 'success': {
-          const id = found.result_data?.document_id
-          if (id == null) {
-            throw new Error(
-              `paperless consumed ${name} but gave no document id: ${found.result ?? 'no message'}`
-            )
-          }
-          return id
-        }
-        case 'failure':
-          throw new Error(
-            `paperless could not consume ${name}: ${found.result ?? 'no message'}`
-          )
-        case undefined:
-        case 'pending':
-        case 'started':
-          break
-        default:
-          throw new Error(
-            `paperless task ${task} for ${name} has status ${JSON.stringify(found?.status)}, which this client does not know; look at it in Paperless`
-          )
-      }
-      if (waited >= this.#pollTimeout) {
-        throw new Error(
-          `paperless has not consumed ${name} after ${Math.round(this.#pollTimeout / 1000)} s; look at task ${task} in Paperless`
-        )
-      }
-      await this.#sleep(this.#pollInterval)
-    }
-  }
-
   #documents(
     query: Record<string, string>,
     withContent = false
   ): Promise<PaperlessDocument[]> {
-    return this.#all('documents', DocumentRecord, {
+    return this.#client.all('documents', DocumentRecord, {
       ...query,
       fields: [...DOCUMENT_FIELDS, ...(withContent ? ['content'] : [])].join(
         ','
       ),
     })
-  }
-
-  /** Every item of a list endpoint, page after page. */
-  async #all<T extends z.ZodType>(
-    endpoint: string,
-    item: T,
-    query: Record<string, string> = {}
-  ): Promise<z.output<T>[]> {
-    const items: z.output<T>[] = []
-    for (let page = 1; ; page++) {
-      const params = new URLSearchParams({
-        ...query,
-        page: String(page),
-        page_size: '100',
-      })
-      const answer = Page(item).parse(
-        await this.#request('GET', `/api/${endpoint}/?${params}`)
-      )
-      items.push(...answer.results)
-      if (answer.next === null) return items
-    }
-  }
-
-  async #request(
-    method: 'GET' | 'POST' | 'PATCH',
-    path: string,
-    body?: string | FormData
-  ): Promise<unknown> {
-    const headers: Record<string, string> = {
-      Authorization: `Token ${this.#token}`,
-      Accept: `application/json; version=${API_VERSION}`,
-    }
-    if (typeof body === 'string') headers['Content-Type'] = 'application/json'
-    const response = await this.#fetch(`${this.#url}${path}`, {
-      method,
-      headers,
-      ...(body === undefined ? {} : {body}),
-    }).catch((error: unknown) => {
-      throw unreachable('paperless', this.#url, 'paperless.url', error)
-    })
-    if (response.status === 401) {
-      throw new Error(
-        'paperless refused PAPERLESS_TOKEN; make a new token in Paperless, under My Profile > API Auth Token'
-      )
-    }
-    if (response.status === 403) {
-      throw new Error(
-        `paperless does not let the user of PAPERLESS_TOKEN ${method} ${path.split('?')[0]}; give that user the permission in Paperless`
-      )
-    }
-    const text = await response.text()
-    if (!response.ok) {
-      throw new Error(
-        `paperless: ${method} ${path.split('?')[0]} failed with ${response.status}: ${text.slice(0, 300)}`
-      )
-    }
-    return text === '' ? undefined : JSON.parse(text)
   }
 }
