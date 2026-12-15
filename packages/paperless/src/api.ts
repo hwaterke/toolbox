@@ -22,15 +22,51 @@ export function method(text: string): Method {
 export function apiPath(path: string): string {
   const [route = '', query] = path.split(/\?(.*)/s, 2)
   let clean = route.replace(/^\/+/, '').replace(/^api\/+/, '')
+  if (clean.split('/').some((part) => part === '..' || part === '.')) {
+    throw new Error(
+      `${path}: . and .. are not allowed; the CLI reaches /api/ only`
+    )
+  }
   if (!clean.endsWith('/')) clean += '/'
   return `/api/${clean}${query === undefined ? '' : `?${query}`}`
 }
 
 /**
+ * Replaces the OCR text of every document in an answer with its length, so a
+ * plain GET never floods the reader with untrusted text. `paperless doc
+ * --content` reads it in slices.
+ */
+export function withoutContent(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutContent)
+  if (value === null || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  const content = record['content']
+  if (typeof content === 'string' && typeof record['id'] === 'number') {
+    return {
+      ...record,
+      content: `[${content.length} characters left out; paperless doc ${record['id']} --content reads them]`,
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, item]) => [key, withoutContent(item)])
+  )
+}
+
+/**
  * Any call to the REST API. With `all`, a GET of a list follows every page
- * and returns the items.
+ * and returns the items. Document text is left out unless `content`.
  */
 export async function call(
+  client: PaperlessClient,
+  verb: Method,
+  path: string,
+  options: {json?: string; all: boolean; content: boolean}
+): Promise<unknown> {
+  const answer = await send(client, verb, path, options)
+  return options.content ? answer : withoutContent(answer)
+}
+
+async function send(
   client: PaperlessClient,
   verb: Method,
   path: string,

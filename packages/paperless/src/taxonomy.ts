@@ -58,9 +58,11 @@ export async function loadTaxonomy(client: PaperlessClient): Promise<Taxonomy> {
 }
 
 /**
- * The id of a name, or of an id written as a number. An exact name wins over
- * one that differs only in case. Unknown names are pushed to `problems`, so
- * that every one is reported at once.
+ * The id of a name, or of an id given as a number. A string is a name first:
+ * the exact name, then one that differs only in case, and only then an id
+ * written in digits, so a tag named "2024" is never the tag with id 2024.
+ * Unknown names are pushed to `problems`, so that every one is reported at
+ * once.
  */
 export function resolve(
   taxonomy: Taxonomy,
@@ -69,10 +71,9 @@ export function resolve(
   problems: string[]
 ): number | undefined {
   const items: {id: number; name: string}[] = taxonomy[kind]
-  if (typeof nameOrId === 'number' || /^\d+$/.test(nameOrId)) {
-    const id = Number(nameOrId)
-    if (items.some((item) => item.id === id)) return id
-    problems.push(`paperless has no ${WHAT[kind].label} with id ${id}`)
+  if (typeof nameOrId === 'number') {
+    if (items.some((item) => item.id === nameOrId)) return nameOrId
+    problems.push(`paperless has no ${WHAT[kind].label} with id ${nameOrId}`)
     return undefined
   }
   const exact = items.find((item) => item.name === nameOrId)
@@ -81,6 +82,10 @@ export function resolve(
     (item) => item.name.toLowerCase() === nameOrId.toLowerCase()
   )
   if (folded.length === 1 && folded[0] !== undefined) return folded[0].id
+  if (/^\d+$/.test(nameOrId)) {
+    const id = Number(nameOrId)
+    if (items.some((item) => item.id === id)) return id
+  }
   problems.push(
     `paperless has no ${WHAT[kind].label} ${JSON.stringify(nameOrId)}; create it first, after a yes: paperless api POST ${WHAT[kind].endpoint}/ --json '{"name": ${JSON.stringify(nameOrId)}}'`
   )
@@ -231,4 +236,100 @@ const MATCHING: Record<number, string> = {
   4: 'regex',
   5: 'fuzzy',
   6: 'auto',
+}
+
+/** Paperless's limit on a title. */
+export const TITLE_MAX = 128
+
+/**
+ * A custom field value checked against the field's data type, and converted
+ * to what the API takes. A string from the command line becomes a number for
+ * a number field, and stays a string for a text field ("0012" stays "0012").
+ * `null` clears the value. A wrong value is pushed to `problems`.
+ */
+export function fieldValue(
+  field: Taxonomy['customFields'][number],
+  raw: unknown,
+  problems: string[],
+  where: string
+): unknown {
+  if (raw === null) return null
+  const fail = (what: string) => {
+    problems.push(
+      `${where}: ${JSON.stringify(field.name)} is a ${field.data_type} field and takes ${what}, not ${JSON.stringify(raw)}`
+    )
+    return undefined
+  }
+  const text = typeof raw === 'string' ? raw.trim() : undefined
+  switch (field.data_type) {
+    case 'string':
+    case 'longtext':
+    case 'url':
+      return typeof raw === 'string' || typeof raw === 'number'
+        ? String(raw)
+        : fail('text')
+    case 'monetary':
+      if (typeof raw === 'number') return raw.toFixed(2)
+      return text !== undefined && /^([A-Z]{3})?-?\d+(\.\d{1,2})?$/.test(text)
+        ? text
+        : fail('an amount like EUR12.50')
+    case 'integer': {
+      const value = typeof raw === 'number' ? raw : Number(text)
+      return text === '' || !Number.isInteger(value)
+        ? fail('a whole number')
+        : value
+    }
+    case 'float': {
+      const value = typeof raw === 'number' ? raw : Number(text)
+      return text === '' || !Number.isFinite(value) ? fail('a number') : value
+    }
+    case 'boolean':
+      if (typeof raw === 'boolean') return raw
+      return text === 'true'
+        ? true
+        : text === 'false'
+          ? false
+          : fail('true or false')
+    case 'date':
+      return text !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(text)
+        ? text
+        : fail('a date like 2026-12-31')
+    case 'documentlink': {
+      let value: unknown = raw
+      if (text !== undefined) {
+        try {
+          value = JSON.parse(text) as unknown
+        } catch {
+          return fail('document ids, like [12, 34]')
+        }
+      }
+      if (typeof value === 'number') value = [value]
+      return Array.isArray(value) &&
+        value.every((id) => typeof id === 'number' && Number.isInteger(id))
+        ? value
+        : fail('document ids, like [12, 34]')
+    }
+    case 'select': {
+      const options = z
+        .object({
+          select_options: z.array(
+            z.object({id: z.string(), label: z.string()})
+          ),
+        })
+        .safeParse(field.extra_data)
+      const list = options.success ? options.data.select_options : []
+      const key =
+        typeof raw === 'string' || typeof raw === 'number'
+          ? String(raw)
+          : undefined
+      const found = list.find(
+        (option) => option.id === key || option.label === key
+      )
+      return found !== undefined
+        ? found.id
+        : fail(`one of ${list.map((option) => option.label).join(', ')}`)
+    }
+    default:
+      return raw
+  }
 }

@@ -16,7 +16,9 @@ export const Page = <T extends z.ZodType>(item: T) =>
 const Task = z.object({
   status: z.string(),
   result: z.string().nullish(),
-  result_data: z.object({document_id: z.number().int().nullish()}).nullish(),
+  result_data: z
+    .looseObject({document_id: z.number().int().nullish()})
+    .nullish(),
 })
 const Tasks = z.union([
   z.array(Task),
@@ -182,9 +184,16 @@ export class PaperlessClient {
           return id
         }
         case 'failure':
-          throw new Error(
-            `paperless could not consume ${name}: ${found.result ?? 'no message'}`
-          )
+        case 'revoked': {
+          // 3.3 puts the reason in result_data; older versions in result.
+          const data = found.result_data
+          const reason =
+            found.result ??
+            (data == null || Object.keys(data).length === 0
+              ? 'no message'
+              : JSON.stringify(data))
+          throw new Error(`paperless could not consume ${name}: ${reason}`)
+        }
         case undefined:
         case 'pending':
         case 'started':

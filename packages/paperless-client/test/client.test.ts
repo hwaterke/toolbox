@@ -101,3 +101,17 @@ test('a server that does not answer is named with its config key', async () => {
     `paperless cannot be reached at ${HOST} (ECONNREFUSED); check url in config.yaml in the config, and the network`
   )
 })
+
+test('a failed or revoked task says why, from result_data', async () => {
+  await expect(
+    client(() =>
+      Response.json([{status: 'failure', result_data: {error: 'not a PDF'}}])
+    ).waitForTask('task', 'a.pdf')
+  ).rejects.toThrow('paperless could not consume a.pdf: {"error":"not a PDF"}')
+  await expect(
+    client(() => Response.json([{status: 'revoked'}])).waitForTask(
+      'task',
+      'a.pdf'
+    )
+  ).rejects.toThrow('paperless could not consume a.pdf: no message')
+})

@@ -19,8 +19,11 @@ const Config = z.strictObject({
   keychain: z
     .strictObject({service: name, account: name})
     .default({service: 'paperless-api', account: 'claude'}),
-  // Custom fields another tool owns: on a document where `when` has a value,
-  // `apply` refuses to change any of `fields`.
+  // The user that uploads get as owner, in place of the API user, so the
+  // archive keeps one owner.
+  owner: name.optional(),
+  // Custom fields another tool owns: `when` is never written by this CLI, and
+  // on a document where `when` has a value, neither is any of `fields`.
   protect: z
     .array(z.strictObject({when: name, fields: z.array(name).min(1)}))
     .default([]),

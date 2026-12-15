@@ -7,7 +7,9 @@ import {
   DOCUMENT_FIELDS,
   DocumentRecord,
   describe,
+  fieldValue,
   resolve,
+  TITLE_MAX,
   type Taxonomy,
 } from './taxonomy.ts'
 
@@ -134,6 +136,10 @@ export interface UploadOptions {
   tags?: string[]
   /** `Name=value`, by custom field name. */
   fields: string[]
+  /** Custom fields only another tool may set, by name. */
+  reserved: string[]
+  /** The user id the new document gets as owner, in place of the uploader. */
+  owner?: number
 }
 
 const MIME: Record<string, string> = {
@@ -189,8 +195,27 @@ export async function upload(
       problems.push(`--field ${JSON.stringify(entry)} is not Name=value`)
       continue
     }
-    const id = resolve(taxonomy, 'customFields', entry.slice(0, at), problems)
-    if (id !== undefined) fields.set(id, fieldValue(entry.slice(at + 1)))
+    const name = entry.slice(0, at)
+    const id = resolve(taxonomy, 'customFields', name, problems)
+    const field = taxonomy.customFields.find((f) => f.id === id)
+    if (field === undefined) continue
+    if (options.reserved.includes(field.name)) {
+      problems.push(
+        `--field ${JSON.stringify(field.name)}: another tool sets this field; leave it out`
+      )
+      continue
+    }
+    const value = fieldValue(field, entry.slice(at + 1), problems, '--field')
+    if (value !== undefined) fields.set(field.id, value)
+  }
+  if (options.title !== undefined && options.title.length > TITLE_MAX) {
+    problems.push(`--title is longer than ${TITLE_MAX} characters`)
+  }
+  if (
+    options.created !== undefined &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(options.created)
+  ) {
+    problems.push(`--created takes a date like 2026-12-31`)
   }
   if (problems.length > 0) throw new Error(problems.join('\n'))
 
@@ -241,12 +266,16 @@ export async function upload(
     .string()
     .parse(await client.request('POST', '/api/documents/post_document/', form))
   const id = await client.waitForTask(task, name)
-  // Consuming adds the inbox tags whatever the upload says; set them again.
-  if (ids.tags !== undefined) {
+  // Consuming adds the inbox tags whatever the upload says, and makes the
+  // uploader the owner; set both again.
+  const after: Record<string, unknown> = {}
+  if (ids.tags !== undefined) after['tags'] = ids.tags
+  if (options.owner !== undefined) after['owner'] = options.owner
+  if (Object.keys(after).length > 0) {
     await client.request(
       'PATCH',
       `/api/documents/${id}/`,
-      JSON.stringify({tags: ids.tags})
+      JSON.stringify(after)
     )
   }
   const document = DocumentRecord.parse(
@@ -264,13 +293,4 @@ function optional(
   return name === undefined
     ? undefined
     : resolve(taxonomy, kind, name, problems)
-}
-
-/** A custom field value from the command line: JSON when it parses. */
-export function fieldValue(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return text
-  }
 }

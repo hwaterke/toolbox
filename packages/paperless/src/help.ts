@@ -54,13 +54,18 @@ One document's metadata, with names, and content_length.
 Uploads, waits until Paperless has consumed the file, and prints the new
 document. A file Paperless already has (same checksum) is refused. Every name
 must exist. With --tag, the document ends with exactly those tags, so no inbox
-tag; without, Paperless adds its inbox tag. A --field value is JSON when it
-parses, else text: --field Amount=EUR12.50.`,
+tag; without, Paperless adds its inbox tag (pass --tag inbox to keep it with
+others). A --field value is checked against the field's type:
+--field Amount=EUR12.50. The fields a protect rule names as "when" cannot be
+set. With owner in the config, the new document gets that owner. An upload is
+no batch: undo cannot remove it.`,
   apply: `usage: paperless apply <plan.json|-> [--dry-run]
 
 Applies a batch of metadata changes. The whole plan is checked first: an
-unknown name, or a change to a field the config protects, stops it before any
-write. The old values are saved, so that paperless undo can put them back.
+unknown name, a value of the wrong type, a title over 128 characters, or a
+change to a field the config protects stops it before any write. The old
+values are saved, so that paperless undo can put them back. Exits 1 when any
+write failed; the report says which.
 
   --dry-run  prints the changes, from and to, and writes nothing
 
@@ -79,12 +84,16 @@ Keys left out are left alone. null clears a correspondent, type or path.
 "tags" sets the whole list. "remove_custom_fields": ["Name"] takes fields off.`,
   undo: `usage: paperless undo <batch-id> [--force]
 
-Puts back the values a batch replaced. A document changed since, in one of
-the batch's fields, is skipped and reported as drifted, unless --force.`,
+Puts back the values a batch replaced, field by field, on the documents as
+they are now: tags and custom fields the batch did not touch are kept. A
+document changed since in one of the batch's own fields is skipped and
+reported as drifted, unless --force. Protect rules hold even with --force.
+Entries already undone are skipped, so running undo again finishes one cut
+short. Exits 1 when any document was not put back.`,
   batches: `usage: paperless batches [--limit N]
 
 The saved batches, newest first: id, description, counts, undo links.`,
-  api: `usage: paperless api <METHOD> <path> [--json <body> | --json-file <file|->] [--all]
+  api: `usage: paperless api <METHOD> <path> [--json <body> | --json-file <file|->] [--all] [--with-content]
 
 Any REST call. The path may leave out /api/: tags/, documents/12/notes/,
 documents/bulk_edit/. Prints the JSON answer.
@@ -92,6 +101,7 @@ documents/bulk_edit/. Prints the JSON answer.
   --json body       the request body, as JSON
   --json-file file  the body from a file, or - for stdin
   --all             for a GET of a list, follows every page and prints the items
+  --with-content    keeps documents' OCR text, which is left out by default
 
 Look up a request's format with: paperless schema <path>`,
   schema: `usage: paperless schema [path] [--method M] [--list] [--refresh]

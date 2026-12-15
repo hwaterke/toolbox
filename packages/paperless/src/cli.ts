@@ -1,5 +1,6 @@
 import {parseArgs} from 'node:util'
 import {PaperlessClient} from '@hwaterke/paperless-client'
+import {z} from 'zod'
 import {
   apiPath,
   call,
@@ -70,7 +71,9 @@ export async function main(
           : `${JSON.stringify(result, null, 2)}\n`
       )
     }
-    return 0
+    // apply and undo print their report even when a write failed.
+    const ok = (result as {ok?: unknown} | undefined)?.ok
+    return ok === false ? 1 : 0
   } catch (error) {
     context.err(`${(error as Error).message}\n`)
     return 1
@@ -187,6 +190,10 @@ async function run(
           : {storagePath: values['storage-path']}),
         ...(values.tag === undefined ? {} : {tags: values.tag}),
         fields: values.field ?? [],
+        reserved: config.protect.map((rule) => rule.when),
+        ...(config.owner === undefined
+          ? {}
+          : {owner: await userId(client, config.owner)}),
       })
     }
     case 'apply': {
@@ -230,7 +237,7 @@ async function run(
       if (id === undefined || positionals.length > 1) {
         throw new Error('usage: paperless undo <batch-id> [--force]')
       }
-      return undo(client, await loadTaxonomy(client), store, id, {
+      return undo(client, await loadTaxonomy(client), config, store, id, {
         force: values.force === true,
       })
     }
@@ -246,6 +253,7 @@ async function run(
           json: {type: 'string'},
           'json-file': {type: 'string'},
           all: {type: 'boolean'},
+          'with-content': {type: 'boolean'},
         },
       })
       const [verb, path] = positionals
@@ -264,6 +272,7 @@ async function run(
       const answer = await call(client, method(verb), path, {
         ...(json === undefined ? {} : {json}),
         all: values.all === true,
+        content: values['with-content'] === true,
       })
       return answer ?? `${method(verb)} ${apiPath(path).split('?')[0]}: done`
     }
@@ -295,6 +304,22 @@ async function run(
     default:
       throw new Error(OVERVIEW)
   }
+}
+
+/** The id of a Paperless user, by user name. */
+async function userId(client: PaperlessClient, name: string): Promise<number> {
+  const users = await client.all(
+    'users',
+    z.object({id: z.number().int(), username: z.string()}),
+    {username__iexact: name}
+  )
+  const [user] = users
+  if (user === undefined) {
+    throw new Error(
+      `paperless has no user ${JSON.stringify(name)}; fix owner in the config`
+    )
+  }
+  return user.id
 }
 
 function documentId(positionals: string[]): number {

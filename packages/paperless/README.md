@@ -18,8 +18,10 @@ url: https://paperless.example.org
 keychain:
   service: paperless-api
   account: claude
-# Custom fields another tool owns: on a document where `when` has a value,
-# `apply` refuses to change any of `fields`.
+# The user that uploads get as owner, in place of the API user.
+owner: harold
+# Custom fields another tool owns: `when` is never written by this CLI, and on
+# a document where `when` has a value, neither is any of `fields`.
 protect:
   - when: Odoo ID
     fields: [Odoo ID, E-invoice, Amount]
@@ -42,9 +44,9 @@ security add-generic-password -a claude -s paperless-api -w
 | `download <id> -o <file>` | The archived PDF, or with `--original` the file as uploaded.                                        |
 | `upload <file>`           | Uploads with metadata, waits for the consume task, prints the document. Refuses a known checksum.   |
 | `apply <plan.json>`       | A batch of metadata changes. Checked whole first; `--dry-run` prints from and to.                   |
-| `undo <batch-id>`         | Puts back the values a batch replaced, except on documents changed since (`--force` overrides).     |
+| `undo <batch-id>`         | Puts back what a batch changed, field by field; a field changed since is drift and is left alone.   |
 | `batches`                 | The saved batches, newest first.                                                                    |
-| `api <METHOD> <path>`     | Any other REST call. `--json`, `--json-file` (or `-` for stdin), `--all` to follow pages.           |
+| `api <METHOD> <path>`     | Any other REST call. Document text is left out unless `--with-content`. `--all` follows pages.      |
 | `schema [path]`           | The request and answer format of a path, from the server's own OpenAPI schema, references inlined.  |
 
 `paperless <command> --help` prints a command's flags, and
@@ -72,16 +74,25 @@ shows:
 }
 ```
 
-`apply` reads every document of the plan, resolves every name, and checks the
-`protect` rules before it writes anything: one unknown name stops the whole
-plan. It then sends one `PATCH` per document with only the fields that change,
-custom fields merged into the ones the document keeps.
+`apply` reads every document of the plan, resolves every name, checks every
+custom field value against its type, and checks the `protect` rules before it
+writes anything: one problem stops the whole plan. It then reads each document
+again and sends one `PATCH` with only the fields that change, custom fields
+merged into the ones the document has at that moment. It exits 1 when any write
+failed.
 
 Each batch is a JSON file under `~/.local/state/paperless/batches/` (or
 `$XDG_STATE_HOME/paperless/`), holding the old and new values of every field it
-changed. It is written before the first `PATCH` and after each one, so a batch
-cut short still records what it did. `undo` writes its own batch, so an undo can
-be undone too.
+changed. It is written whole (temporary file, then rename) before each `PATCH`
+and after it, so a batch cut short still records what it did.
+
+`undo` puts back each changed field only where the document still holds the
+batch's value: a tag or custom field the batch did not touch is kept, a field
+already back is skipped, and any other value is drift, which leaves the document
+alone unless `--force`. Protect rules hold even with `--force`. Failed and
+pending entries are undone too, as their write may have landed. Each entry
+records the undo that put it back, so running `undo` again finishes a batch cut
+short. `undo` writes its own batch.
 
 The schema of `schema` is cached in `~/.cache/paperless/schema.json`; pass
 `--refresh` after a Paperless update.
