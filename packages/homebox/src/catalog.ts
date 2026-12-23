@@ -48,6 +48,8 @@ export interface Catalog {
   types: ThingType[]
   tags: Map<string, Named>
   locations: Map<string, Named>
+  /** Names of the things that hold others, by id, as they are met. */
+  things: Map<string, string>
 }
 
 export async function loadCatalog(client: HomeboxClient): Promise<Catalog> {
@@ -96,6 +98,7 @@ export async function loadCatalog(client: HomeboxClient): Promise<Catalog> {
       })),
     tags: new Map([...raw.keys()].map((id) => [id, {id, path: tagPath(id)}])),
     locations,
+    things: new Map(),
   }
 }
 
@@ -105,29 +108,39 @@ export function typeName(name: string): string {
   return key === null ? name : `${key[1]?.toUpperCase()}${key[2]}`
 }
 
+/** The field names of each type's template, by type id. */
+export async function templateFields(
+  client: HomeboxClient,
+  catalog: Catalog
+): Promise<Map<string, string[]>> {
+  const Template = z.object({
+    fields: z.array(z.object({name: z.string()})).nullish(),
+  })
+  const fields = new Map<string, string[]>()
+  for (const {id, templateId} of catalog.types) {
+    if (templateId === undefined) continue
+    const template = Template.parse(
+      await client.request('GET', `templates/${templateId}`)
+    )
+    fields.set(
+      id,
+      (template.fields ?? []).map((field) => field.name)
+    )
+  }
+  return fields
+}
+
 /** What `homebox list` prints. */
 export async function summarize(
   client: HomeboxClient,
   catalog: Catalog
 ): Promise<unknown> {
-  const Template = z.object({
-    fields: z.array(z.object({name: z.string()})).nullish(),
-  })
+  const fields = await templateFields(client, catalog)
   return {
-    types: await Promise.all(
-      catalog.types.map(async (type) => ({
-        name: type.name,
-        ...(type.templateId === undefined
-          ? {}
-          : {
-              fields: (
-                Template.parse(
-                  await client.request('GET', `templates/${type.templateId}`)
-                ).fields ?? []
-              ).map((field) => field.name),
-            }),
-      }))
-    ),
+    types: catalog.types.map(({id, name}) => ({
+      name,
+      ...(fields.has(id) ? {fields: fields.get(id)} : {}),
+    })),
     tags: paths(catalog.tags),
     locations: paths(catalog.locations),
   }

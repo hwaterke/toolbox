@@ -43,7 +43,7 @@ security add-generic-password -a claude -s homebox-api -w
 | `undo <batch-id>`     | Puts back what a batch changed, value by value; a value changed since is left alone.                 |
 | `batches`             | The saved batches, newest first.                                                                     |
 | `delete <id>`         | Deletes a thing or one photo, after saving it to disk. Refuses a location that is not empty.         |
-| `api <METHOD> <path>` | Any other REST call, for tags, types and templates.                                                  |
+| `api <METHOD> <path>` | Any read of the REST API, and the few writes that cannot lose data, for tags above all.              |
 
 `homebox <command> --help` prints a command's flags, and `homebox apply --help`
 the plan format.
@@ -51,12 +51,21 @@ the plan format.
 ## Why not the API alone
 
 - An update replaces the whole thing: what the body leaves out is erased.
-  `apply` builds the body from the thing as it is, reads the answer back, and
-  fails when Homebox kept another value.
+  `apply` puts only the plan's changes on the thing as it is at that moment,
+  reads the answer back, and fails when Homebox kept another value. A value the
+  plan changes that someone else changed meanwhile is not written over.
 - Homebox has no history and no trash. Batches are saved in
-  `~/.local/state/homebox/batches/` (or `$XDG_STATE_HOME/homebox/`), and what
-  `delete` deletes in `deleted/` next to it.
-- Deleting a location leaves what was in it without a place.
+  `~/.local/state/homebox/batches/` (or `$XDG_STATE_HOME/homebox/`), whole
+  before the first write, and what `delete` deletes in `deleted/` next to it.
+- Deleting a location leaves what was in it without a place, and a location
+  inside a thing is in no list. Both are refused.
+- Homebox lets a thing be put inside itself, and then walks that loop until its
+  memory is full. `apply` and `undo` refuse it.
+- Homebox can answer 201 and lose a photo, when its thumbnail job locks the
+  database. A photo that is not there afterwards is sent again.
 - Homebox keeps an upload byte for byte, with the GPS position in it, and only
   Safari shows the HEIC of an iPhone. Photos are converted to WebP, at their own
   size, in sRGB, without metadata.
+
+Known limits: `find --in` does not look inside things that hold others; runs of
+`apply` at the same time can make Homebox give one asset id twice.

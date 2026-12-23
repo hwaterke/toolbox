@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import nodePath from 'node:path'
@@ -25,12 +26,13 @@ const TAGS = [
   {id: uuid(801), name: 'clothes', parentId: NIL},
   {id: uuid(802), name: 'jacket', parentId: uuid(801)},
   {id: uuid(803), name: 'winter', parentId: NIL},
-]
+].map((tag) => ({...tag, description: '', color: '', icon: ''}))
 
 interface Row {
   id: string
   assetId: string
   parentId: string | null
+  locationId: string | null
   entityTypeId: string
   tagIds: string[]
   fields: Record<string, unknown>[]
@@ -63,7 +65,8 @@ const BLANK = {
 
 /**
  * An in-memory Homebox that answers the calls the CLI makes. Like the real
- * one, an update replaces everything: what its body leaves out is erased.
+ * one, an update replaces everything, so what its body leaves out is erased;
+ * the parent filter goes by location; and an upload can be lost behind a 201.
  */
 class FakeHomebox {
   rows: Row[] = []
@@ -71,6 +74,10 @@ class FakeHomebox {
   bodies: unknown[] = []
   /** A thing with this name refuses every update. */
   locked = ''
+  /** How many of the next uploads are lost. */
+  lost = 0
+  /** Runs before each call, as the web page would in between. */
+  meanwhile: (line: string) => void = () => {}
 
   row(name: string, type: string, parentId: string | null, more = {}): Row {
     const n = this.rows.length + 1
@@ -81,6 +88,7 @@ class FakeHomebox {
       name,
       entityTypeId: type,
       parentId,
+      locationId: null,
       tagIds: [],
       fields: [],
       attachments: [],
@@ -96,10 +104,25 @@ class FakeHomebox {
     return row
   }
 
+  /** Its own location, or the nearest above it. */
+  location(row: Row): Row | undefined {
+    if (row.locationId !== null) return this.byId(row.locationId)
+    const parent = this.byId(row.parentId)
+    return parent === undefined || parent.entityTypeId === uuid(902)
+      ? parent
+      : this.location(parent)
+  }
+
+  byId(id: string | null): Row | undefined {
+    return this.rows.find((row) => row.id === id)
+  }
+
   out(row: Row): unknown {
-    const {parentId, entityTypeId, tagIds, ...rest} = row
+    const {parentId, entityTypeId, tagIds, locationId, ...rest} = row
     return {
       ...rest,
+      ...(locationId === null ? {} : {locationId}),
+      location: this.location(row),
       parent: this.rows.find((item) => item.id === parentId),
       entityType: TYPES.find((type) => type.id === entityTypeId),
       tags: TAGS.filter((tag) => tagIds.includes(tag.id)),
@@ -119,6 +142,7 @@ class FakeHomebox {
     const {pathname, searchParams} = new URL(url)
     const path = pathname.replace('/api/v1/', '')
     const method = init.method ?? 'GET'
+    this.meanwhile(`${method} ${path}`)
     this.calls.push(`${method} ${path}`)
     if (
       (init.headers as Record<string, string>)['Authorization'] !==
@@ -128,6 +152,11 @@ class FakeHomebox {
     }
     if (path === 'entity-types') return Response.json(TYPES)
     if (path === 'tags') return Response.json(TAGS)
+    if (path.startsWith('tags/')) {
+      return method === 'DELETE'
+        ? new Response(null, {status: 204})
+        : Response.json(JSON.parse(init.body as string))
+    }
     if (path === 'entities/tree') return Response.json(this.tree(null))
     if (path.startsWith('templates/')) {
       return Response.json({fields: [{name: 'Size'}, {name: 'Color'}]})
@@ -154,6 +183,11 @@ class FakeHomebox {
         {status: 201}
       )
     }
+    if (path === 'entities/fields') {
+      return Response.json(
+        this.rows.flatMap((row) => row.fields.map((field) => field['name']))
+      )
+    }
     if (path === 'entities') {
       const types = searchParams.getAll('entityTypeIds')
       const parents = searchParams.getAll('parentIds')
@@ -161,7 +195,8 @@ class FakeHomebox {
       const items = this.rows.filter(
         (row) =>
           types.includes(row.entityTypeId) &&
-          (parents.length === 0 || parents.includes(row.parentId ?? '')) &&
+          (parents.length === 0 ||
+            parents.includes(row.locationId ?? row.parentId ?? '')) &&
           tags.every((tag) => row.tagIds.includes(tag)) &&
           (searchParams.get('includeArchived') === 'true' ||
             row['archived'] === false) &&
@@ -175,8 +210,13 @@ class FakeHomebox {
     const [, id, part, file] = path.split('/')
     const row = this.rows.find((item) => item.id === id)
     if (row === undefined) return Response.json({}, {status: 404})
+    if (part === 'maintenance') return Response.json([{name: 'Waxed'}])
     if (part === 'attachments' && method === 'POST') {
       const form = init.body as FormData
+      if (this.lost > 0) {
+        this.lost -= 1
+        return Response.json(this.out(row), {status: 201})
+      }
       row.attachments.push({
         id: uuid(600 + row.attachments.length),
         type: form.get('type') as string,
@@ -187,6 +227,11 @@ class FakeHomebox {
     }
     if (part === 'attachments' && method === 'GET') {
       return new Response('photo bytes')
+    }
+    if (part === 'attachments' && method === 'PUT') {
+      const photo = row.attachments.find((item) => item.id === file)
+      if (photo !== undefined) photo.primary = body['primary'] === true
+      return Response.json(this.out(row))
     }
     if (part === 'attachments') {
       row.attachments = row.attachments.filter((item) => item.id !== file)
@@ -264,9 +309,13 @@ async function run(...argv: string[]): Promise<number> {
   return main(argv, context)
 }
 
-async function apply(things: unknown[], ...flags: string[]): Promise<number> {
+async function apply(
+  things: unknown[],
+  flags: string[] = [],
+  more: object = {}
+): Promise<number> {
   const file = nodePath.join(dir, 'plan.json')
-  await writeFile(file, JSON.stringify({description: 'Test', things}))
+  await writeFile(file, JSON.stringify({description: 'Test', things, ...more}))
   return run('apply', ...flags, file)
 }
 
@@ -363,7 +412,7 @@ test('a plan adds a box, then a thing with photos in it', async () => {
 test('a dry run writes nothing', async () => {
   const code = await apply(
     [{name: 'Lamp', in: 'Dressing', quantity: 2}],
-    '--dry-run'
+    ['--dry-run']
   )
   expect(code).toBe(0)
   expect(answer()['things']).toEqual([
@@ -392,6 +441,13 @@ test.each([
   [{id: '000-001', in: 'Dressing'}, 'inside itself'],
   [{id: '000-006', type: 'Location'}, 'cannot go from Clothes to Location'],
   [{id: '000-099', name: 'X'}, 'nothing has the id'],
+  [{type: 'Location', name: 'Box', in: '000-006'}, 'only be in a location'],
+  [{id: '000-006', fields: {size: 'M'}}, 'no field "size"'],
+  [{id: '000-006', fields: {Colour: 'Red'}}, 'no field "Colour"'],
+  [{id: '000-006', fields: {Size: 'x'.repeat(501)}}, 'keeps 500'],
+  [{id: '000-006', notes: 'é'.repeat(501)}, '1002 bytes long'],
+  [{id: '000-006', add_notes: 'x'.repeat(995)}, 'keeps 1000'],
+  [{id: '000-006', notes: 'a', add_notes: 'b'}, 'leave out add_notes'],
 ])('one bad entry stops the whole plan: %j', async (entry, message) => {
   const code = await apply([{name: 'Good', in: 'Dressing'}, entry])
   expect(code).toBe(1)
@@ -477,20 +533,21 @@ test('delete saves the record and the photos first', async () => {
   expect(await run('delete', `${HOST}/item/${uuid(6)}`)).toBe(0)
   expect(homebox.rows).toHaveLength(5)
   const saved = answer()['saved_in'] as string
-  expect(await readFile(nodePath.join(saved, '1-front.webp'), 'utf8')).toBe(
-    'photo bytes'
-  )
-  expect(await readFile(nodePath.join(saved, 'thing.json'), 'utf8')).toContain(
-    'A gift'
-  )
+  expect(
+    await readFile(nodePath.join(saved, '000-006-1-front.webp'), 'utf8')
+  ).toBe('photo bytes')
+  const record = await readFile(nodePath.join(saved, 'thing.json'), 'utf8')
+  expect(record).toContain('A gift')
+  expect(record).toContain('Waxed')
 })
 
 test('delete --photo takes off one photo only', async () => {
   const photos = ['front.heic', 'label.heic'].map((f) => nodePath.join(dir, f))
   await apply([{id: '000-006', photos}])
   expect(await run('delete', '000-006', '--photo', uuid(600))).toBe(0)
-  expect(homebox.find('Parka').attachments.map(({title}) => title)).toEqual([
-    'label.webp',
+  // The one that is left becomes the main one.
+  expect(homebox.find('Parka').attachments).toMatchObject([
+    {title: 'label.webp', primary: true},
   ])
 })
 
@@ -500,13 +557,187 @@ test.each([
   ['POST', 'actions/%77ipe-inventory'],
   ['DELETE', `entities/${uuid(6)}`],
   ['PUT', `entities/${uuid(6)}?x=1`],
+  ['PATCH', `entities/${uuid(6)}`],
+  ['DELETE', `entities/${uuid(6)}/attachments/${uuid(600)}`],
+  ['PUT', `templates/${uuid(990)}`],
+  ['DELETE', `entity-types/${uuid(903)}`],
   ['DELETE', 'groups'],
   ['DELETE', 'users/self'],
   ['POST', 'users/self/api-keys'],
+  ['POST', 'group/import'],
 ])('api refuses %s %s', async (verb, path) => {
   expect(await run('api', verb, path)).toBe(1)
   expect(err).toContain('is refused')
   expect(homebox.calls).toEqual([])
+})
+
+test('api changes a tag without erasing the rest of it', async () => {
+  const body = JSON.stringify({name: 'coat'})
+  expect(await run('api', 'PUT', `tags/${uuid(802)}`, '--json', body)).toBe(0)
+  expect(answer()).toMatchObject({name: 'coat', parentId: uuid(801)})
+})
+
+test('api deletes a tag only when nothing uses it', async () => {
+  homebox.find('Parka')['archived'] = true
+  expect(await run('api', 'DELETE', `tags/${uuid(802)}`)).toBe(1)
+  expect(err).toContain('the tag jacket is in use (things: 1)')
+  expect(await run('api', 'DELETE', `tags/${uuid(801)}`)).toBe(1)
+  expect(err).toContain('other tags are under it')
+  expect(await run('api', 'DELETE', `tags/${uuid(803)}`)).toBe(0)
+})
+
+test('an edit keeps what changed in Homebox while the plan ran', async () => {
+  const parka = homebox.find('Parka')
+  homebox.row('Lamp', uuid(901), uuid(3))
+  // Between the reading of the plan and the write of its second thing.
+  homebox.meanwhile = (line) => {
+    if (line === `PUT entities/${uuid(7)}`) {
+      Object.assign(parka, {notes: 'From the web', serialNumber: 'S-2'})
+    }
+  }
+  const code = await apply([
+    {id: '000-007', notes: 'New'},
+    {id: '000-006', description: 'Warm'},
+  ])
+  expect(code).toBe(0)
+  expect(parka).toMatchObject({
+    description: 'Warm',
+    notes: 'From the web',
+    serialNumber: 'S-2',
+  })
+  const {batch} = answer()
+  expect(await run('undo', batch)).toBe(0)
+  expect(parka).toMatchObject({description: '', notes: 'From the web'})
+})
+
+test('an edit is not written over a newer value of its own', async () => {
+  const parka = homebox.find('Parka')
+  homebox.row('Lamp', uuid(901), uuid(3))
+  homebox.meanwhile = (line) => {
+    if (line === `PUT entities/${uuid(7)}`) parka['notes'] = 'From the web'
+  }
+  const code = await apply([
+    {id: '000-007', notes: 'New'},
+    {id: '000-006', add_notes: 'Mine'},
+  ])
+  expect(code).toBe(1)
+  expect(answer()['things'][1].error).toContain('notes changed while')
+  expect(parka['notes']).toBe('From the web')
+})
+
+test('add_notes keeps the notes that are there', async () => {
+  await apply([{id: '000-006', add_notes: 'Given away', archived: true}])
+  expect(homebox.find('Parka')['notes']).toBe('A gift\nGiven away')
+})
+
+test('nothing can go inside itself, at any depth', async () => {
+  homebox.row('Bag', uuid(901), uuid(3))
+  homebox.row('Camera', uuid(901), uuid(7))
+  expect(await apply([{id: '000-007', in: '000-008'}])).toBe(1)
+  expect(err).toContain('it cannot go inside itself')
+  // Each move alone is fine; the second would close the loop.
+  homebox.row('Pouch', uuid(901), uuid(3))
+  const code = await apply([
+    {id: '000-007', in: '000-009'},
+    {id: '000-009', in: '000-008'},
+  ])
+  expect(code).toBe(1)
+  expect(answer()['things'].map((t: any) => t.status)).toEqual([
+    'done',
+    'failed',
+  ])
+  expect(homebox.find('Pouch').parentId).toBe(uuid(3))
+})
+
+test('undo does not close a loop', async () => {
+  homebox.row('Bag', uuid(901), uuid(3))
+  homebox.row('Pouch', uuid(901), uuid(7))
+  await apply([{id: '000-008', in: 'Dressing'}])
+  const {batch} = answer()
+  await apply([{id: '000-007', in: '000-008'}])
+  expect(await run('undo', batch)).toBe(1)
+  expect(answer()['things'][0].error).toContain('inside itself')
+  expect(homebox.find('Pouch').parentId).toBe(uuid(3))
+})
+
+test('a photo Homebox loses is sent again', async () => {
+  homebox.lost = 1
+  const photos = ['front.heic', 'label.heic'].map((f) => nodePath.join(dir, f))
+  expect(await apply([{id: '000-006', photos}])).toBe(0)
+  expect(answer()['things'][0].photos_added).toEqual([
+    'front.webp',
+    'label.webp',
+  ])
+  expect(homebox.find('Parka').attachments).toHaveLength(2)
+})
+
+test('a thing with a location of its own is found from both sides', async () => {
+  homebox.row('Bag', uuid(901), uuid(5))
+  homebox.row('Camera', uuid(901), uuid(7), {locationId: uuid(3)})
+  homebox.row('Strap', uuid(901), uuid(7))
+  await run('show', '000-007')
+  expect(answer()['contents'].map((t: any) => t.name)).toEqual([
+    'Camera',
+    'Strap',
+  ])
+  await run('find', 'camera')
+  expect(answer()['things'][0]).toMatchObject({
+    in: 'Flat > Bedroom > Dressing',
+    part_of: 'Bag',
+  })
+  await run('find', 'strap')
+  expect(answer()['things'][0].in).toBe('Parents > Bedroom > Bag')
+  expect(await run('delete', '000-007')).toBe(1)
+  expect(err).toContain('Bag is not empty')
+  // Named again, its place counts, not the location of its own.
+  await apply([{id: '000-008', in: '000-007'}])
+  expect(homebox.find('Camera').locationId).toBeNull()
+})
+
+test('one deleted thing does not stop the undo of the others', async () => {
+  homebox.row('Lamp', uuid(901), uuid(3))
+  await apply([
+    {id: '000-007', notes: 'x'},
+    {id: '000-006', notes: 'x'},
+  ])
+  const {batch} = answer()
+  homebox.rows = homebox.rows.filter((row) => row.name !== 'Lamp')
+  expect(await run('undo', batch)).toBe(1)
+  expect(answer()['left'][0]).toMatchObject({id: '000-007', name: 'Lamp'})
+  expect(homebox.find('Parka')['notes']).toBe('A gift')
+})
+
+test('a run cut short leaves every thing of the plan in its batch', async () => {
+  let seen = ''
+  homebox.meanwhile = (line) => {
+    if (line !== 'POST entities' || seen !== '') return
+    const state = nodePath.join(dir, 'state', 'batches')
+    seen = readFileSync(
+      nodePath.join(state, '2026-01-02T03-04-05.json'),
+      'utf8'
+    )
+  }
+  await apply([
+    {name: 'Lamp', in: 'Dressing'},
+    {name: 'Rug', in: 'Dressing'},
+  ])
+  const entries = JSON.parse(seen).entries as {name: string; status: string}[]
+  expect(entries.map(({name, status}) => [name, status])).toEqual([
+    ['Lamp', 'pending'],
+    ['Rug', 'pending'],
+  ])
+  await run('batches')
+  expect((JSON.parse(out) as any[])[0].things).toEqual([
+    'done: 000-007 Lamp',
+    'done: 000-008 Rug',
+  ])
+})
+
+test('a field no thing has yet must be named as new', async () => {
+  const things = [{id: '000-006', fields: {Length: '110 cm'}}]
+  expect(await apply(things, [], {new_fields: ['Length']})).toBe(0)
+  expect(await apply(things, [], {new_fields: ['size']})).toBe(1)
+  expect(err).toContain('there is already a field Size')
 })
 
 test('a refused key says how to replace it, and is not printed', async () => {

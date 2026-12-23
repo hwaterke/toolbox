@@ -46,9 +46,10 @@ export class HomeboxClient {
       headers,
       ...(body === undefined ? {} : {body: form ? body : JSON.stringify(body)}),
     }).catch((error: unknown) => {
+      // Not its message: one about a bad header prints the key.
       const cause = (error as {cause?: {code?: string}}).cause
       throw new Error(
-        `homebox cannot be reached at ${this.url} (${cause?.code ?? (error as Error).message}); check url in the config, and the network`
+        `homebox cannot be reached at ${this.url} (${cause?.code ?? (error as Error).name}); check url in the config, and the network`
       )
     })
     const where = `${method} ${path.split('?')[0]}`

@@ -204,6 +204,7 @@ async function run(
       }
       return call(
         client,
+        () => loadCatalog(client),
         verb,
         path,
         values['json-file'] === undefined

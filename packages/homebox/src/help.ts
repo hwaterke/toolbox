@@ -13,7 +13,7 @@ Write:
   apply <plan.json>        adds and changes things, with photos
   undo <batch-id>          puts back the values a batch replaced
   delete <id>              deletes a thing or a photo, after saving it
-  api <METHOD> <path>      any other REST call
+  api <METHOD> <path>      any other read, and changes to tags
 
 An id is an asset id such as 000-016, a UUID, or the URL of a page.
 homebox <command> --help prints a command's flags.
@@ -69,13 +69,19 @@ A plan:
 With an id, the entry changes that thing, and keys left out are left alone.
 Without, it adds one: name and in are needed, and type is Item by default. in
 is a location's name or path, one the plan added earlier included, or the id
-of the thing it is in; null puts a location at the top.
+of the thing it is in. A location can only be in a location, and null puts it
+at the top. What is in a box or thing moves with it.
 
 Keys: name, type, in, description, quantity, tags, add_tags, remove_tags,
 fields, manufacturer, model, serial, purchase_price, purchase_from,
 purchase_date, warranty_until, warranty_details, insured, sold_to, sold_price,
-sold_date, sold_notes, notes, archived, photos. "tags" sets the whole list.
-null clears a date, and takes a field off.
+sold_date, sold_notes, notes, add_notes, archived, photos. null clears a date,
+and takes a field off. "tags", "notes" and "description" replace what is there;
+add_tags, remove_tags and add_notes keep the rest. A field name no thing or
+template has yet goes in "new_fields": ["Length"], next to "things".
+
+Run one apply at a time. A photo takes some seconds to convert. After a run cut
+short, homebox batches tells what is done, pending or failed.
 
 Photos are converted to WebP at their own size, without metadata. The first
 photo of a thing becomes its main one.`,
@@ -87,7 +93,8 @@ reported, unless --force. Things and photos the batch added stay. Exits 1 when
 anything was left. An undo is a batch too.`,
   batches: `usage: homebox batches [--limit N]
 
-The saved batches, newest first: id, description, counts, things.`,
+The saved batches, newest first: id, description, counts, and each thing with
+its status. After a run cut short, pending things were not finished.`,
   delete: `usage: homebox delete <id> [--photo <photo-id>]
 
 Deletes a thing or location, or only one photo of it. Homebox has no trash, so
@@ -95,7 +102,15 @@ its record and files are saved first, in the folder the answer names. What
 still holds something is refused, as that would be left without a place.`,
   api: `usage: homebox api <METHOD> <path> [--json <body> | --json-file <file|->]
 
-Any other REST call, below /api/v1/: tags, templates/<id>, groups/statistics.
-The server describes them all at /swagger/doc.json. Calls that another command
-makes safer, or that delete the inventory, are refused.`,
+Any GET below /api/v1/, such as tags, templates/<id> or groups/statistics, and
+the writes with nothing to lose:
+
+  POST tags                 {"name": "…", "parentId": "<id of the tag above>"}
+  PUT tags/<id>             changes the keys given; the rest is kept
+  DELETE tags/<id>          refused while something has the tag
+  POST templates, POST entity-types, POST entities/<id>/maintenance
+  PUT entities/<id>/attachments/<id>   {"type": "photo", "primary": true}
+
+Every other write is refused. The server describes its API, without a key, at
+<url>/swagger/doc.json.`,
 }

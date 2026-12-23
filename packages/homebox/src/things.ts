@@ -27,6 +27,7 @@ const Attachment = z.object({
   type: z.string(),
   title: z.string(),
   primary: z.boolean(),
+  mimeType: z.string().optional(),
 })
 
 const summary = {
@@ -121,18 +122,25 @@ export function pageUrl(
   return `${client.url}/${isLocation ? 'location' : 'item'}/${id}`
 }
 
-/** Where something is, as a path. What is in another thing ends with its name. */
-export function whereIs(
+/**
+ * Where something is, as a path, which for what is in another thing ends with
+ * that thing. Homebox can also give it a location of its own, apart from the
+ * thing it belongs to: `part_of` then names that thing.
+ */
+function whereIs(
   catalog: Catalog,
-  parent: {id: string; name: string} | null | undefined,
-  location?: {id: string} | null
-): string | null {
-  if (parent == null) return null
-  const direct = catalog.locations.get(parent.id)
-  if (direct !== undefined) return direct.path.join(SEPARATOR)
+  thing: Pick<Thing, 'parent' | 'location' | 'locationId'>
+): {in: string | null; part_of?: string} {
+  const {parent, location, locationId} = thing
+  if (parent == null) return {in: null}
   const above =
     location == null ? undefined : catalog.locations.get(location.id)
-  return [...(above?.path ?? []), parent.name].join(SEPARATOR)
+  const path = above?.path ?? (location == null ? [] : [location.name])
+  if (location?.id === parent.id) return {in: path.join(SEPARATOR)}
+  if (locationId != null) {
+    return {in: path.join(SEPARATOR), part_of: parent.name}
+  }
+  return {in: [...path, parent.name].join(SEPARATOR)}
 }
 
 export interface FindOptions {
@@ -193,13 +201,16 @@ async function brief(
   item: Summary
 ): Promise<Record<string, unknown>> {
   // A list tells what an item is in, but not where that thing is.
-  const nested = item.parent != null && !catalog.locations.has(item.parent.id)
-  const location = nested ? (await getThing(client, item.id)).location : null
+  const {parent} = item
+  const nested = parent != null && !catalog.locations.has(parent.id)
+  const where = nested
+    ? await getThing(client, item.id)
+    : {parent, location: parent}
   return withoutEmpty({
     id: item.assetId || item.id,
     name: item.name,
     type: typeName(item.entityType.name),
-    in: whereIs(catalog, item.parent, location),
+    ...whereIs(catalog, where),
     description: item.description,
     quantity: item.quantity === 1 ? undefined : item.quantity,
     tags: item.tags.map((tag) => tag.name),
@@ -220,7 +231,7 @@ export async function show(
     uuid: thing.id,
     name: thing.name,
     type: typeName(thing.entityType.name),
-    in: whereIs(catalog, thing.parent, thing.location),
+    ...whereIs(catalog, thing),
     description: thing.description,
     quantity: thing.quantity,
     tags: thing.tags.map((tag) => tag.name),
@@ -263,19 +274,30 @@ export async function show(
   })
 }
 
-/** What is directly in a location or a thing, archived things included. */
+/**
+ * What is directly in a location or a thing, archived things included, and
+ * what belongs to a thing but has a location of its own.
+ */
 export async function contents(
   client: HomeboxClient,
   catalog: Catalog,
   id: string
 ): Promise<Summary[]> {
-  const params = new URLSearchParams({
-    parentIds: id,
-    includeArchived: 'true',
-    orderBy: 'name',
-  })
-  for (const type of catalog.types) params.append('entityTypeIds', type.id)
-  return List.parse(await client.request('GET', `entities?${params}`)).items
+  const all = new URLSearchParams({includeArchived: 'true', orderBy: 'name'})
+  for (const type of catalog.types) all.append('entityTypeIds', type.id)
+  const here = new URLSearchParams(all)
+  // This filter goes by location, so it leaves out what has its own.
+  here.set('parentIds', id)
+  const [everything, located] = await Promise.all(
+    [all, here].map(
+      async (params) =>
+        List.parse(await client.request('GET', `entities?${params}`)).items
+    )
+  )
+  const ids = new Set(located?.map((item) => item.id))
+  return (everything ?? []).filter(
+    (item) => ids.has(item.id) || item.parent?.id === id
+  )
 }
 
 export function fieldValue(field: Field): string | number | boolean {
@@ -313,12 +335,17 @@ export async function saveFiles(
   const saved: string[] = []
   for (const [i, file] of thing.attachments.entries()) {
     if (only !== undefined && file.id !== only) continue
+    // A link to another site: its address is in the record, no file is here.
+    if (file.mimeType === 'link/url') continue
     const response = await client.raw(
       'GET',
       `entities/${thing.id}/attachments/${file.id}`
     )
     const name = file.title.replace(/[^\p{L}\p{N}._-]+/gu, '_')
-    const path = nodePath.join(dir, `${i + 1}-${name}`)
+    const path = nodePath.join(
+      dir,
+      `${thing.assetId || thing.id}-${i + 1}-${name}`
+    )
     await writeFile(path, Buffer.from(await response.arrayBuffer()))
     saved.push(path)
   }
@@ -336,8 +363,11 @@ export async function remove(
   id: string,
   options: {photo?: string; stateDir: string; now: Date}
 ): Promise<unknown> {
-  const thing = await getThing(client, id)
+  // Saved as Homebox gives it, with what this CLI does not know.
+  const record = await client.request('GET', `entities/${id}`)
+  const thing = parseThing(record)
   const {photo} = options
+  const gone = thing.attachments.find((file) => file.id === photo)
   if (photo === undefined) {
     const inside = await contents(client, catalog, id)
     if (inside.length > 0) {
@@ -348,7 +378,7 @@ export async function remove(
           .join(', ')}`
       )
     }
-  } else if (!thing.attachments.some((file) => file.id === photo)) {
+  } else if (gone === undefined) {
     throw new Error(
       `${thing.name} has no photo ${photo}; homebox show lists them`
     )
@@ -365,19 +395,27 @@ export async function remove(
       throw new Error(`${file} was saved empty, so nothing was deleted`)
     }
   }
+  const maintenance = await client.request('GET', `entities/${id}/maintenance`)
   await writeFile(
     nodePath.join(dir, 'thing.json'),
-    JSON.stringify(thing, null, 2)
+    JSON.stringify({thing: record, maintenance}, null, 2)
   )
-  await client.request(
-    'DELETE',
-    photo === undefined
-      ? `entities/${id}`
-      : `entities/${id}/attachments/${photo}`
-  )
-  return {
-    deleted:
-      photo === undefined ? thing.name : `photo ${photo} of ${thing.name}`,
-    saved_in: dir,
+  if (gone === undefined) {
+    await client.request('DELETE', `entities/${id}`)
+    return {deleted: thing.name, saved_in: dir}
   }
+  const path = `entities/${id}/attachments`
+  await client.request('DELETE', `${path}/${gone.id}`)
+  // Homebox picks no new main photo, and a thing without one looks photoless.
+  const next = thing.attachments.find(
+    (file) => file.type === 'photo' && file.id !== gone.id
+  )
+  if (gone.primary && next !== undefined) {
+    await client.request('PUT', `${path}/${next.id}`, {
+      type: 'photo',
+      title: next.title,
+      primary: true,
+    })
+  }
+  return {deleted: `photo ${gone.title} of ${thing.name}`, saved_in: dir}
 }
