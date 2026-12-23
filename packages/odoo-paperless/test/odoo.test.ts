@@ -206,6 +206,25 @@ test('attachment bytes come back exactly as stored', async () => {
   expectOnlyReads(calls)
 })
 
+test('attachment bytes are also read from the object form of raw', async () => {
+  const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0a])
+  const {fetch} = stub({
+    'ir.attachment/read': () => [
+      {
+        id: 31,
+        raw: {
+          filename: 'F-2026-0042.pdf',
+          content: bytes.toString('base64'),
+          size: bytes.length,
+        },
+        checksum: createHash('sha1').update(bytes).digest('hex'),
+      },
+    ],
+  })
+  const got = await new Odoo({url: URL, apiKey: KEY, fetch}).attachmentBytes(31)
+  expect(got.equals(bytes)).toBe(true)
+})
+
 test('bytes that do not match the SHA-1 Odoo keeps are refused', async () => {
   const {fetch} = stub({
     'ir.attachment/read': () => [

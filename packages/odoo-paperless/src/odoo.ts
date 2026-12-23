@@ -107,11 +107,17 @@ const AttachmentRecord = z
   }))
 export type Attachment = z.output<typeof AttachmentRecord>
 
-// `raw` is base64 in JSON-2; `datas` is gone on Odoo 19.3. `checksum` is
-// the SHA-1 of the content.
+// `raw` is base64 in JSON-2: a bare string up to Odoo 19, the `content` of an
+// object since Odoo 20. `datas` is gone on Odoo 19.3. `checksum` is the SHA-1
+// of the content.
 const AttachmentData = z.object({
   id: z.number().int(),
-  raw: maybe(z.base64()),
+  raw: maybe(
+    z.union([
+      z.base64(),
+      z.object({content: z.base64()}).transform(({content}) => content),
+    ])
+  ),
   checksum: maybe(z.string()),
 })
 
