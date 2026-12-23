@@ -134,6 +134,15 @@ importers:
         specifier: ^0.31.4
         version: 0.31.10
 
+  packages/homebox:
+    dependencies:
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
+
   packages/media-probe:
     dependencies:
       '@hwaterke/file-utils':
