@@ -124,6 +124,13 @@ const AttachmentData = z.object({
 const ErrorBody = z.object({message: z.string()})
 
 /**
+ * The waits before each new try of a call Odoo's hosting refused with 429. A
+ * sync makes several calls per move, enough to reach its limit.
+ */
+const RETRY_WAITS_MS = [5_000, 10_000, 20_000, 40_000, 60_000]
+const MAX_WAIT_MS = 120_000
+
+/**
  * A read-only client for Odoo's JSON-2 API,
  * `POST {url}/json/2/<model>/<method>`.
  */
@@ -131,11 +138,20 @@ export class Odoo {
   readonly #url: string
   readonly #apiKey: string
   readonly #fetch: typeof fetch
+  readonly #sleep: (ms: number) => Promise<void>
 
-  constructor(options: {url: string; apiKey: string; fetch?: typeof fetch}) {
+  constructor(options: {
+    url: string
+    apiKey: string
+    fetch?: typeof fetch
+    sleep?: (ms: number) => Promise<void>
+  }) {
     this.#url = options.url.replace(/\/+$/, '')
     this.#apiKey = options.apiKey
     this.#fetch = options.fetch ?? globalThis.fetch
+    this.#sleep =
+      options.sleep ??
+      ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   }
 
   /**
@@ -236,16 +252,30 @@ export class Odoo {
       throw new Error(`odoo: ${method} is not a read method`)
     }
     const url = `${this.#url}/json/2/${model}/${method}`
-    const response = await this.#fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `bearer ${this.#apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    }).catch((error: unknown) => {
-      throw unreachable('odoo', this.#url, 'odoo.url', error)
-    })
+    const send = () =>
+      this.#fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `bearer ${this.#apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }).catch((error: unknown) => {
+        throw unreachable('odoo', this.#url, 'odoo.url', error)
+      })
+    let response = await send()
+    for (const wait of RETRY_WAITS_MS) {
+      if (response.status !== 429) break
+      // Absent, or a date instead of seconds, leaves the wait as it is.
+      const asked = Number(response.headers.get('retry-after')) * 1000 || 0
+      await this.#sleep(Math.min(Math.max(wait, asked), MAX_WAIT_MS))
+      response = await send()
+    }
+    if (response.status === 429) {
+      throw new Error(
+        'odoo: too many requests, also after several waits; run again later, or with --since for fewer moves'
+      )
+    }
     if (response.status === 401) {
       throw new Error(
         'odoo refused ODOO_API_KEY; make a new key in Odoo, under Preferences > Account Security'

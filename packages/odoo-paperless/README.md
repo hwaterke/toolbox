@@ -41,6 +41,9 @@ BILL/2026/03/0004 (F-2026-118): original checksum match #412 (fill Odoo ID); ren
 BILL/2026/03/0005 (2026-0042): upload original; render and upload e-invoice
 ```
 
+When Odoo refuses a call with 429 (too many requests), sync waits and sends it
+again, up to five times, so a full run can pause for a minute or two.
+
 A move that fails is printed on stderr, with the reason, and the other moves
 carry on. The exit code is then 1. Nothing marks a move as done except its
 documents in Paperless, so the next run retries it. A failure is one of:

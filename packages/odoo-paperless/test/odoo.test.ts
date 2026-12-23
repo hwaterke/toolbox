@@ -253,6 +253,45 @@ test('a refused key says how to make a new one', async () => {
   )
 })
 
+test('a call refused with 429 waits, longer each time, and is sent again', async () => {
+  const waits: number[] = []
+  const answers = [
+    new Response('', {status: 429}),
+    new Response('', {status: 429, headers: {'Retry-After': '30'}}),
+    new Response('', {status: 429, headers: {'Retry-After': '9999'}}),
+  ]
+  const {calls, fetch} = stub({
+    'account.move/search_read': () => answers.shift() ?? [],
+  })
+  const odoo = new Odoo({
+    url: URL,
+    apiKey: KEY,
+    fetch,
+    sleep: async (ms) => void waits.push(ms),
+  })
+  expect(await odoo.moves()).toEqual([])
+  expect(waits).toEqual([5_000, 30_000, 120_000])
+  expect(calls).toHaveLength(4)
+  expect(calls[3]?.body).toEqual(calls[0]?.body)
+  expectOnlyReads(calls)
+})
+
+test('a call still refused with 429 after the last wait is an error', async () => {
+  const waits: number[] = []
+  const {calls, fetch} = stub({
+    'account.move/search_read': () => new Response('', {status: 429}),
+  })
+  const odoo = new Odoo({
+    url: URL,
+    apiKey: KEY,
+    fetch,
+    sleep: async (ms) => void waits.push(ms),
+  })
+  await expect(odoo.moves()).rejects.toThrow('odoo: too many requests')
+  expect(waits).toEqual([5_000, 10_000, 20_000, 40_000, 60_000])
+  expect(calls).toHaveLength(6)
+})
+
 test('an Odoo error gives its message', async () => {
   const {fetch} = stub({
     'account.move/search_read': () =>
